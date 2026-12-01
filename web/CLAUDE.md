@@ -14,8 +14,12 @@ settings; no CNAME file).
   `bun fmt`.
 - `src/app.html` is the page shell; `src/routes/+layout.svelte` loads
   `app.css`; `src/routes/+page.svelte` is the app's page: the built page
-  holds the title and description only, and `src/App.svelte` mounts in the
-  browser. SvelteKit's router has nothing to do: the app is one route and
+  holds only its head tags and a `<noscript>` description, and
+  `src/App.svelte` mounts in the browser. Every public page's title,
+  description, canonical address and link-preview tags come from
+  `src/components/PageHead.svelte` and `src/lib/site.ts`; `static/og.png` is
+  the link-preview picture, and `static/robots.txt` and `static/sitemap.xml`
+  list the public pages. SvelteKit's router has nothing to do: the app is one route and
   moves through its own `Router` (see `router.svelte.ts` below), so the dev
   console warns once that the page changes the URL itself.
 - `bun scripts/icons.ts` regenerates `static/` and `src/lib/logo-drawing.ts`
