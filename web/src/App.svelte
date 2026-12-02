@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BetaDialog from "./components/BetaDialog.svelte";
   import ExtensionRequired from "./components/ExtensionRequired.svelte";
   import GetApp from "./components/GetApp.svelte";
   import InfoDialog from "./components/InfoDialog.svelte";
@@ -34,6 +35,7 @@
   <main class="waiting" aria-busy="true"><Logo hull={28.8} loading /></main>
 {/if}
 <InfoDialog />
+<BetaDialog />
 
 <style>
   .waiting {
