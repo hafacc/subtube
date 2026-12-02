@@ -2,6 +2,7 @@
   import { betaDialog, betaHash } from "../lib/beta.svelte";
   import {
     appStoreUrl,
+    chromeWebStoreUrl,
     feedbackUrl,
     macAppStoreUrl,
     sourceUrl,
@@ -23,6 +24,8 @@
     badgeLarge: string;
     url: string;
     footer: string;
+    /** a link after the footer's text */
+    footerLink?: { label: string; url: string };
   }
 
   const PHONE_BODY =
@@ -60,7 +63,8 @@
       badgeSmall: "Download on the",
       badgeLarge: "Mac App Store",
       url: macAppStoreUrl,
-      footer: "Or open SubTube in Chrome, with its extension.",
+      footer: "Or use SubTube in Chrome, with the",
+      footerLink: { label: "SubTube extension", url: chromeWebStoreUrl },
     },
   };
 
@@ -86,6 +90,11 @@
   </div>
   <p class="footer">
     {offer.footer}
+    {#if offer.footerLink}
+      <a href={offer.footerLink.url} target="_blank" rel="noopener noreferrer"
+        >{offer.footerLink.label}</a
+      >.
+    {/if}
     <InfoLink page="privacy">Privacy policy</InfoLink>
     <InfoLink page="terms">Terms</InfoLink>
     <InfoLink page="support">Support</InfoLink>
