@@ -1,9 +1,9 @@
 <script lang="ts">
+  import { betaDialog, betaHash } from "../lib/beta.svelte";
   import {
     appStoreUrl,
     feedbackUrl,
     macAppStoreUrl,
-    playStoreUrl,
     sourceUrl,
   } from "../lib/config";
   import InfoLink from "./InfoLink.svelte";
@@ -47,11 +47,11 @@
       footer: PHONE_FOOTER,
     },
     android: {
-      heading: "Get SubTube for Android",
-      body: PHONE_BODY,
-      badgeSmall: "Get it on",
+      heading: "Try SubTube for Android",
+      body: "On a phone, SubTube is an app. The Android app is in a beta on Google Play that anyone can join. Your channels, filters and what you've watched come with you when you sign in.",
+      badgeSmall: "Join the beta on",
       badgeLarge: "Google Play",
-      url: playStoreUrl,
+      url: betaHash,
       footer: PHONE_FOOTER,
     },
     mac: {
@@ -65,6 +65,13 @@
   };
 
   const offer = $derived(OFFERS[platform]);
+
+  function openBeta(event: MouseEvent): void {
+    if (offer.url === betaHash) {
+      event.preventDefault();
+      betaDialog.open = true;
+    }
+  }
 </script>
 
 <div class="page">
@@ -72,7 +79,7 @@
     <div class="wordmark"><Logo hull={28.8} /> SubTube</div>
     <h1>{offer.heading}</h1>
     <p class="lead">{offer.body}</p>
-    <a class="badge" href={offer.url}>
+    <a class="badge" href={offer.url} onclick={openBeta}>
       <span class="small">{offer.badgeSmall}</span>
       <span class="large">{offer.badgeLarge}</span>
     </a>

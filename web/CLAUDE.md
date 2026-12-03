@@ -72,6 +72,19 @@ code" the repository (`sourceUrl`) in a new tab. Setup's sign-in screen has the 
 signing in, you agree to SubTube's Terms and Privacy Policy." under its
 button. Their wording is approved text; don't reword it.
 
+## Android beta (`BetaDialog`, `lib/beta.svelte.ts`)
+
+The Android app is in Google Play closed testing. `BetaDialog`, mounted once
+in `App.svelte` and styled as `InfoDialog`, gives the two steps to join, as
+links: the `hafa-beta` Google Group (`betaGroupUrl`, one group for every hafa
+app), then the app's Play testing page (`betaTestingUrl`). It opens on
+`betaDialog.open`, and when the address's hash is `#beta` at load or later
+(hafa.cc links to https://subtube.hafa.cc/#beta); closing it drops the hash.
+Android visitors get `GetApp platform="android"`, whose badge ("Join the
+beta on Google Play") opens it where iPhone visitors get the App Store's;
+the landing page's no-script links point at `/#beta`. There is no `/beta`
+page.
+
 ## Delete page (`src/routes/delete/`)
 
 https://subtube.hafa.cc/delete, the address the stores ask for: sign in and
