@@ -80,7 +80,7 @@
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true"
-  style="flex-shrink: 0"
+  style="flex-shrink: 0;"
 >
   {@html SHAPES[name]}
 </svg>
