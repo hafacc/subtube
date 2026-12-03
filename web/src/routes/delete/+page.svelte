@@ -4,6 +4,7 @@
   import GoogleButton from "../../components/GoogleButton.svelte";
   import Icon from "../../components/Icon.svelte";
   import Logo from "../../components/Logo.svelte";
+  import PageHead from "../../components/PageHead.svelte";
   import {
     feedbackUrl,
     privacyUrl,
@@ -86,13 +87,11 @@
   }
 </script>
 
-<svelte:head>
-  <title>Delete your SubTube profile</title>
-  <meta
-    name="description"
-    content="Sign in and delete everything SubTube stored for you."
-  >
-</svelte:head>
+<PageHead
+  path="delete"
+  title="Delete your SubTube profile"
+  description="Sign in and delete everything SubTube stored for you."
+/>
 
 <!-- laid out as ExtensionRequired and GetApp: the brand over one card -->
 <div class="page">

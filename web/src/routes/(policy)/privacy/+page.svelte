@@ -1,14 +1,12 @@
 <script lang="ts">
+  import PageHead from "../../../components/PageHead.svelte";
   import PageText from "../../../components/PageText.svelte";
   import { INFO_PAGES, updatedLabel } from "../../../lib/pages";
 
   const page = INFO_PAGES.privacy;
 </script>
 
-<svelte:head>
-  <title>{page.title}</title>
-  <meta name="description" content={page.description}>
-</svelte:head>
+<PageHead path="privacy" title={page.title} description={page.description} />
 
 <h1>{page.title}</h1>
 <p class="updated">{updatedLabel(page.updated)}</p>
