@@ -1002,9 +1002,14 @@ export class FeedController {
     }
   }
 
+  /** Whether the session has moved to another account, whose token this feed must not use. */
+  private get replaced(): boolean {
+    return (this.session.account?.id ?? "") !== this.accountId;
+  }
+
   /** Load subscriptions, sync files and every enabled channel's items. */
   async load(): Promise<void> {
-    if (this.loadInFlight) {
+    if (this.loadInFlight || this.replaced) {
       return;
     }
     this.loadInFlight = true;
@@ -1021,7 +1026,7 @@ export class FeedController {
       try {
         data = await this.fetchEverything(token, prefetched, kept);
       } catch (caught) {
-        if (!(caught instanceof TokenExpiredError)) {
+        if (!(caught instanceof TokenExpiredError) || this.replaced) {
           throw caught;
         }
         // the token died mid-load: renew silently and retry once
@@ -1055,7 +1060,9 @@ export class FeedController {
       caught instanceof SignInRequiredError ||
       caught instanceof InsufficientScopeError
     ) {
-      this.session.tokenLost();
+      if (!this.replaced) {
+        this.session.tokenLost();
+      }
       return true;
     } else {
       return false;
@@ -1098,7 +1105,8 @@ export class FeedController {
       !channelId ||
       !this.onDemandChannel ||
       this.loadCount === 0 ||
-      this.loadInFlight
+      this.loadInFlight ||
+      this.replaced
     ) {
       return;
     }
@@ -1176,6 +1184,7 @@ export class FeedController {
   private pumpChannels(): void {
     while (
       !this.loadInFlight &&
+      !this.replaced &&
       this.channelFetches < FETCH_CONCURRENCY &&
       this.channelQueue.size > 0
     ) {

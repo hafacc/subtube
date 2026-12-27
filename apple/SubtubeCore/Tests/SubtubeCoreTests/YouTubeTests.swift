@@ -356,11 +356,11 @@ private final class UploadsStub: URLProtocol, @unchecked Sendable {
     let request = auth.authorizationRequest()
     let declined = try #require(URL(string: "\(GoogleClient.redirectURI)?error=access_denied"))
     await #expect(throws: AuthError.declined) {
-      try await auth.completeSignIn(callback: declined, request: request)
+      _ = try await auth.exchange(callback: declined, request: request)
     }
     let other = try #require(URL(string: "\(GoogleClient.redirectURI)?state=wrong&code=1"))
     await #expect(throws: AuthError.invalidCallback("state mismatch")) {
-      try await auth.completeSignIn(callback: other, request: request)
+      _ = try await auth.exchange(callback: other, request: request)
     }
   }
 }

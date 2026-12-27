@@ -203,7 +203,14 @@ the pbxproj.
   sign-in page always asks which account, `prompt=select_account`;
   `signOut(revoke:)` forgets the sign-in here and withdraws Google's grant
   only when asked; declining the permissions is `AuthError.declined`, shown
-  as nothing; a Keychain that won't keep the token fails the sign-in),
+  as nothing; a Keychain that won't keep the token fails the sign-in;
+  `exchange` only returns the new tokens, a `NewSignIn`, and `keep(_:for:)`
+  puts them in place of the old ones; everything that belongs to an account
+  takes `tokens(for:)`, never `GoogleAuth` itself, so once another account
+  is signed in it gets `signInRequired` instead of that account's tokens; a
+  renewal overtaken by a new sign-in changes nothing),
+  `SignIn` (`identifyAccount` asks Drive whose new tokens are and whether
+  setup was finished, changing nothing on the device),
   `InfoPage` (a `shared/pages` file, Codable; `updatedDay`; `spans(of:)`
   splits a paragraph into plain runs and its `[label](url)` links, https:
   and mailto: only).
@@ -229,8 +236,11 @@ the pbxproj.
   local state, then signs out and revokes the grant; a load that finds this
   device's uploaded file gone — `SyncError.profileDeleted` — wipes local
   state and restarts setup, unless a fresh listing shows another device set
-  the account up again; a sign-in the app can't use — a permission left
-  off — is not kept),
+  the account up again; a sign-in's tokens are kept only after
+  `identifyAccount` worked, so one that fails — Drive not answering, a
+  permission left off — leaves the account signed in before it, its feed
+  and its tokens as they were; a switch uploads the leaving account's edits
+  first, with its own tokens),
   `FeedModel` (the feed: `shown` is everything fetched that passes the
   filters, the watched chip — `watchedMode`, kept for the visit — and the
   time and topic chips, in the `feedSort` order, the random one under a seed

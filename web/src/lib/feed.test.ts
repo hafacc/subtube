@@ -1036,6 +1036,7 @@ describe("FeedController loads", () => {
   /** A controller over the faked account, on the feed (null) or a channel's page, and how often it called the token lost. */
   function controller(page: string | null = null): {
     feed: FeedController;
+    session: Session;
     lost: () => number;
   } {
     let lost = 0;
@@ -1065,6 +1066,7 @@ describe("FeedController loads", () => {
     } as unknown as Router;
     return {
       feed: new FeedController(session, store, router),
+      session,
       lost: () => lost,
     };
   }
@@ -1100,6 +1102,19 @@ describe("FeedController loads", () => {
       },
     };
   }
+
+  test("a feed whose account was replaced loads nothing and leaves the new session alone", async () => {
+    const { feed, session, lost } = controller();
+    const loading = feed.load();
+    session.account = { id: "other", name: "other" };
+    forgetToken();
+    expectAccount({ id: "other", owns: async () => false });
+    await loading;
+    const requests = google.requests.length;
+    await feed.load();
+    expect(google.requests.length).toBe(requests);
+    expect(lost()).toBe(0);
+  });
 
   test("a failed load is tried again on returning, a load that worked is not", async () => {
     const { feed } = controller();
