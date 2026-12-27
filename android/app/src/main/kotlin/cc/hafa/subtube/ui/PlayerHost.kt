@@ -100,6 +100,7 @@ import cc.hafa.subtube.core.Playback
 import cc.hafa.subtube.core.PlayerPlace
 import cc.hafa.subtube.core.PlayerState
 import cc.hafa.subtube.core.Playlist
+import cc.hafa.subtube.core.PlaylistControls
 import cc.hafa.subtube.core.PlaylistStart
 import cc.hafa.subtube.core.Video
 import cc.hafa.subtube.core.ProgressUpload
@@ -153,15 +154,32 @@ private val NavigationBarHeight = 80.dp
 private const val PAUSE_SCRIPT = "player && player.pauseVideo && player.pauseVideo()"
 private const val PLAY_SCRIPT = "player && player.playVideo && player.playVideo()"
 
-/** The call that starts the page's playlist at [start]. */
-private fun startPlaylistScript(start: PlaylistStart): String = "startPlaylist(${start.index}, ${start.position})"
+/** The controls of the playlist whose page [webView] has loaded. */
+private class PagePlaylistControls(private val webView: WebView) : PlaylistControls {
+    override fun load(start: PlaylistStart) {
+        webView.evaluateJavascript("loadPlaylistAt(${start.index}, ${start.position})", null)
+    }
+
+    override fun playAt(index: Int) {
+        webView.evaluateJavascript("player.playVideoAt($index)", null)
+    }
+
+    override fun playNext() {
+        webView.evaluateJavascript("player.nextVideo()", null)
+    }
+
+    override fun remake(index: Int) {
+        webView.evaluateJavascript("makePlayer($index)", null)
+    }
+}
 
 /**
  * The IFrame API page, for one video ([kind] "video", started [startSeconds]
- * in) or a real playlist ("playlist"). The video is loaded with loadPlaylist
- * in onReady: combining videoId with the `playlist` parameter drops the first id.
+ * in) or a real playlist ("playlist"). The video is loaded with loadVideoById
+ * in onReady: unlike a list of one, that reports a video that can't play.
  * A playlist is only cued: once ready the page reports its videos, and
- * [startPlaylistScript] starts it at one of them.
+ * [PagePlaylistControls] starts it at one of them, or puts a new player in the
+ * page.
  * Every report is one JSON message carrying [token], which only this page knows.
  */
 private fun playerHtml(kind: String, videoId: String, playlistId: String, startSeconds: Double, origin: String, token: String): String = """
@@ -172,10 +190,9 @@ private fun playerHtml(kind: String, videoId: String, playlistId: String, startS
 <style>html, body { margin: 0; height: 100%; background: #000; } #player { width: 100%; height: 100%; }</style>
 </head>
 <body>
-<div id="player"></div>
 <script>
 var kind = ${Json.encodeToString(kind)};
-var queue = ${Json.encodeToString(listOf(videoId))};
+var videoId = ${Json.encodeToString(videoId)};
 var playlistId = ${Json.encodeToString(playlistId)};
 var startSeconds = ${Json.encodeToString(startSeconds)};
 var appOrigin = ${Json.encodeToString(origin)};
@@ -186,44 +203,77 @@ function report(kind, fields) {
   fields.token = token;
   $BRIDGE_NAME.postMessage(JSON.stringify(fields));
 }
+// an error can come before the player has its getters
+function ask(getter) {
+  return player && player[getter] ? player[getter]() : null;
+}
 function where(fields) {
-  var loaded = kind === "playlist" && player.getPlaylist ? player.getPlaylist() : null;
-  fields.time = player.getCurrentTime() || 0;
-  fields.duration = player.getDuration() || 0;
-  fields.video = loaded && player.getVideoData ? player.getVideoData().video_id || "" : "";
-  fields.index = loaded ? player.getPlaylistIndex() : 0;
+  var loaded = kind === "playlist" ? ask("getPlaylist") : null;
+  var index = loaded ? ask("getPlaylistIndex") : 0;
+  fields.time = ask("getCurrentTime") || 0;
+  fields.duration = ask("getDuration") || 0;
+  fields.video = loaded ? (ask("getVideoData") || {}).video_id || "" : "";
+  fields.index = typeof index === "number" ? index : -1;
   fields.count = loaded ? loaded.length : 0;
   return fields;
 }
-function startPlaylist(index, startSeconds) {
+function loadPlaylistAt(index, startSeconds) {
   player.loadPlaylist({ list: playlistId, listType: "playlist", index: index, startSeconds: startSeconds });
 }
-function onYouTubeIframeAPIReady() {
+var made = 0;
+// make the player, in place of any before it, with the playlist's video at `index`
+function makePlayer(index) {
+  made += 1;
+  var mine = made;
+  if (player) {
+    player.destroy();
+    var old = document.getElementById("player");
+    if (old) {
+      old.remove();
+    }
+  }
+  var element = document.createElement("div");
+  element.id = "player";
+  document.body.prepend(element);
   var vars = kind === "playlist"
     ? { rel: 0, playsinline: 1, fs: 1, listType: "playlist", list: playlistId }
     : { rel: 0, playsinline: 1, fs: 1 };
+  if (index > 0) {
+    // counted from 1
+    vars.index = index + 1;
+  }
   vars.origin = appOrigin;
   vars.widget_referrer = appOrigin;
-  player = new YT.Player("player", {
+  player = new YT.Player(element, {
     width: "100%",
     height: "100%",
     playerVars: vars,
     events: {
       onReady: function (event) {
+        if (mine !== made) {
+          return;
+        }
         if (kind === "video") {
-          event.target.loadPlaylist(queue, 0, startSeconds);
+          event.target.loadVideoById({ videoId: videoId, startSeconds: startSeconds });
         } else {
           report("playlist", { videos: event.target.getPlaylist() || [] });
         }
       },
       onStateChange: function (event) {
-        report("state", where({ code: event.data }));
+        if (mine === made) {
+          report("state", where({ code: event.data }));
+        }
       },
       onError: function (event) {
-        report("error", { code: event.data });
+        if (mine === made) {
+          report("error", where({ code: event.data }));
+        }
       }
     }
   });
+}
+function onYouTubeIframeAPIReady() {
+  makePlayer(0);
   setInterval(function () {
     if (player.getPlayerState && player.getPlayerState() === YT.PlayerState.PLAYING) {
       report("position", where({}));
@@ -272,9 +322,6 @@ internal class PlayerPage {
 
     /** Plays the video; set by the host that owns the web view. */
     var resume: () -> Unit = {}
-
-    /** Starts the page's playlist; set by the host that owns the web view. */
-    var startPlaylist: (PlaylistStart) -> Unit = {}
 
     /** A new page is loaded for [playback]: returns the token its reports must carry. */
     fun load(playback: Playback): String {
@@ -340,12 +387,12 @@ internal class PlayerPage {
 
     /** The page with [token] reports that its playlist is ready, with the [videos] it loaded. */
     fun playlistReady(token: String, videos: List<String>) {
-        current(token)?.let { playback -> startPlaylist(playback.playlistStart(videos)) }
+        current(token)?.playlistReady(videos)
     }
 
-    /** The page with [token] reports that its player can't play the video, which ends it as its end does. */
-    fun playerFailed(token: String) {
-        current(token)?.failed()
+    /** The page with [token] reports that its player can't play the video; for a playlist, the one at [index] of [count]. */
+    fun playerFailed(token: String, index: Int = 0, count: Int = 0) {
+        current(token)?.failed(index, count)
     }
 
     /** The page with [token] reports that the IFrame API script didn't load. */
@@ -388,7 +435,7 @@ internal class PlayerBridge(private val page: PlayerPage) {
                     "state" -> page.stateChanged(report.token, playerState(report.code), report.time, report.duration, report.video.ifEmpty { null }, report.index, report.count)
                     "position" -> page.positionChanged(report.token, report.time, report.duration, report.video.ifEmpty { null }, report.index, report.count)
                     "playlist" -> page.playlistReady(report.token, report.videos)
-                    "error" -> page.playerFailed(report.token)
+                    "error" -> page.playerFailed(report.token, report.index, report.count)
                     "failed" -> page.loadFailed(report.token)
                 }
             }
@@ -669,14 +716,13 @@ private fun PlayerOverlay(viewModel: SubtubeViewModel, item: FeedItem, boxes: Pl
     DisposableEffect(webView) {
         page.pause = { webView.evaluateJavascript(PAUSE_SCRIPT, null) }
         page.resume = { webView.evaluateJavascript(PLAY_SCRIPT, null) }
-        page.startPlaylist = { start -> webView.evaluateJavascript(startPlaylistScript(start), null) }
         onDispose {
             page.close()
             webView.destroy()
         }
     }
     val playback = remember(item.id) {
-        Playback(item.id, item is Playlist, viewModel) { viewModel.playbackEnded(item.id) }
+        Playback(item.id, item is Playlist, viewModel, PagePlaylistControls(webView)) { viewModel.playbackEnded(item.id) }
     }
     DisposableEffect(playback) {
         val token = page.load(playback)

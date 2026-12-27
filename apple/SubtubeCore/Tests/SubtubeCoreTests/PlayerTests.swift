@@ -121,6 +121,211 @@ import Testing
   }
 }
 
+@Suite struct PlaybackErrorTests {
+  private static let unstarted = -1
+
+  /// The player reports `state` at the video at `index` of a playlist of `ids`.
+  private func report(
+    _ playback: inout Playback, _ state: Int, at index: Int, of ids: [String],
+    position: Double = 0
+  ) -> [PlaybackAction] {
+    playback.stateChanged(
+      state: state, position: position, duration: 600, playlistIndex: index,
+      playlistLength: ids.count, video: ids[index])
+  }
+
+  /// A playlist whose player is at the video at `index`, which hasn't started.
+  private func playlist(_ ids: [String], at index: Int) -> Playback {
+    var playback = Playback(content: .playlist("PL1"))
+    _ = report(&playback, Self.unstarted, at: index, of: ids)
+    return playback
+  }
+
+  @Test func aVideoIsOverUnmarked() {
+    var playback = Playback(content: .video("a"))
+    #expect(playback.failed(clock: 0) == [.ended])
+  }
+
+  @Test func aPlaylistGoesOnOnceHoweverOftenTheErrorIsRepeated() {
+    let ids = ["a", "b", "c"]
+    var playback = playlist(ids, at: 1)
+    #expect(playback.failed(clock: 0, playlistIndex: 1, playlistLength: 3) == [.nextVideo])
+    #expect(playback.failed(clock: 1, playlistIndex: 1, playlistLength: 3) == [])
+    #expect(report(&playback, Self.unstarted, at: 1, of: ids) == [])
+    #expect(playback.failed(clock: 2, playlistIndex: 1, playlistLength: 3) == [])
+    #expect(playback.timePassed(clock: 100) == [])
+  }
+
+  @Test func aPlaylistGoesPastSeveralInARowAndIsOverUnmarkedAtTheLast() {
+    let ids = ["a", "b", "c"]
+    var playback = Playback(content: .playlist("PL1"))
+    _ = report(&playback, YouTubePlayerState.playing, at: 0, of: ids)
+    var actions: [PlaybackAction] = []
+    for index in ids.indices {
+      actions += report(&playback, Self.unstarted, at: index, of: ids)
+      actions += playback.failed(clock: 0, playlistIndex: index, playlistLength: 3)
+    }
+    actions += playback.failed(clock: 1, playlistIndex: 2, playlistLength: 3)
+    actions += report(&playback, YouTubePlayerState.ended, at: 2, of: ids)
+    actions += playback.save(upload: .soon)
+    #expect(actions == [.nextVideo, .nextVideo, .ended])
+  }
+
+  @Test func aPlaylistGoesOnAgainFromAVideoTheUserWentBackTo() {
+    let ids = ["a", "b", "c"]
+    var playback = playlist(ids, at: 1)
+    _ = playback.failed(clock: 0, playlistIndex: 1, playlistLength: 3)
+    _ = report(&playback, YouTubePlayerState.playing, at: 0, of: ids)
+    _ = report(&playback, Self.unstarted, at: 1, of: ids)
+    #expect(playback.failed(clock: 9, playlistIndex: 1, playlistLength: 3) == [.nextVideo])
+  }
+
+  @Test func aPlaylistGoesOnOnceItsPlayerSaysWhereItIs() {
+    let ids = ["a", "b"]
+    var playback = Playback(content: .playlist("PL1"))
+    _ = playback.stateChanged(state: Self.unstarted, position: 0, duration: 0)
+    #expect(playback.failed(clock: 0, playlistIndex: -1) == [])
+    #expect(playback.timePassed(clock: 4) == [])
+    #expect(report(&playback, Self.unstarted, at: 0, of: ids) == [.nextVideo])
+    #expect(report(&playback, Self.unstarted, at: 0, of: ids) == [])
+    #expect(playback.timePassed(clock: 100) == [])
+  }
+
+  @Test func aPlaylistWhosePlayerNeverSaysWhereItIsIsOverUnmarkedAfterAWait() {
+    var playback = Playback(content: .playlist("PL1"))
+    _ = playback.stateChanged(state: Self.unstarted, position: 0, duration: 0)
+    #expect(playback.timePassed(clock: 9) == [])
+    #expect(playback.failed(clock: 10) == [])
+    #expect(playback.failed(clock: 12) == [])
+    #expect(playback.timePassed(clock: 14.9) == [])
+    #expect(playback.timePassed(clock: 15) == [.ended])
+    #expect(playback.timePassed(clock: 30) == [])
+  }
+
+  @Test func aSkippedVideoIsNeverSavedAsThePlace() {
+    let ids = ["a", "b", "c"]
+    var playback = Playback(content: .playlist("PL1"))
+    _ = report(&playback, YouTubePlayerState.playing, at: 0, of: ids)
+    _ = report(&playback, Self.unstarted, at: 1, of: ids)
+    _ = playback.failed(clock: 0, playlistIndex: 1, playlistLength: 3)
+    #expect(playback.save(upload: .now) == [])
+    _ = report(&playback, YouTubePlayerState.playing, at: 2, of: ids, position: 300)
+    #expect(
+      playback.save(upload: .now) == [
+        .saveProgress(
+          position: 300, duration: 0, ended: false, upload: .now,
+          place: PlaylistPlace(video: "c", progress: 2.5 / 3))
+      ])
+  }
+
+  @Test func aNewPlayerThatStartsAtTheSameVideoSkipsItAgain() {
+    var playback = playlist(["a", "b"], at: 0)
+    #expect(playback.failed(clock: 0, playlistIndex: 0, playlistLength: 2) == [.nextVideo])
+    playback.restarted()
+    #expect(playback.failed(clock: 8, playlistIndex: 0, playlistLength: 2) == [])
+    #expect(playback.ready(videos: ["a", "b"], start: Self.beginning, clock: 9) == [.play(index: 0)])
+    _ = report(&playback, Self.unstarted, at: 0, of: ["a", "b"])
+    #expect(playback.failed(clock: 9, playlistIndex: 0, playlistLength: 2) == [.nextVideo])
+  }
+
+  @Test func aNewPlayerDoesNotInheritTheWait() {
+    var playback = Playback(content: .playlist("PL1"))
+    _ = playback.stateChanged(state: Self.unstarted, position: 0, duration: 0)
+    _ = playback.failed(clock: 0)
+    playback.restarted()
+    #expect(playback.timePassed(clock: 100) == [])
+  }
+
+  private static let beginning = PlaylistStart(index: 0, position: 0)
+
+  /// A playlist whose player reported an error for the first video, before any state.
+  private func badFirst(itemCount: Int? = nil) -> (Playback, [PlaybackAction]) {
+    var playback = Playback(content: .playlist("PL1"), itemCount: itemCount)
+    _ = playback.ready(videos: [], start: Self.beginning, clock: 0)
+    let actions = playback.failed(clock: 0)
+    return (playback, actions)
+  }
+
+  @Test func aPlaylistWhoseFirstVideosCannotPlayIsMadeAgainAtEachNextOne() {
+    var (playback, actions) = badFirst()
+    #expect(actions == [.remake(index: 1)])
+    #expect(playback.failed(clock: 1) == [])
+    #expect(
+      playback.ready(videos: [], start: Self.beginning, clock: 1)
+        == [.load(index: 1, position: 0)])
+    #expect(playback.failed(clock: 1) == [.remake(index: 2)])
+    #expect(
+      playback.ready(videos: ["a", "b", "c", "d"], start: Self.beginning, clock: 2)
+        == [.play(index: 2)])
+  }
+
+  @Test func aPlaylistWhoseFirstVideoCannotPlayStartsWhereItWasLeft() {
+    let ids = ["a", "b", "c"]
+    var (playback, _) = badFirst()
+    var other = playback
+    #expect(
+      playback.ready(videos: ids, start: PlaylistStart(index: 2, position: 0), clock: 1)
+        == [.play(index: 2)])
+    #expect(
+      other.ready(videos: ids, start: PlaylistStart(index: 2, position: 40), clock: 1)
+        == [.load(index: 2, position: 40)])
+  }
+
+  @Test func aPlaylistNoneOfWhoseVideosCanPlayIsOverUnmarked() {
+    var (playback, actions) = badFirst(itemCount: 2)
+    #expect(actions == [.remake(index: 1)])
+    _ = playback.ready(videos: [], start: Self.beginning, clock: 1)
+    #expect(playback.failed(clock: 1) == [.ended])
+    #expect(playback.failed(clock: 1) == [])
+    #expect(playback.timePassed(clock: 100) == [])
+  }
+
+  @Test func aPlaylistOfUnknownLengthIsOverAfter25VideosThatCannotPlay() {
+    var (playback, actions) = badFirst()
+    for _ in 1..<25 {
+      _ = playback.ready(videos: [], start: Self.beginning, clock: 0)
+      actions += playback.failed(clock: 0)
+    }
+    #expect(actions == (1..<25).map { .remake(index: $0) } + [.ended])
+  }
+
+  @Test func aVideoLeftPartwayThatReportsNothingGetsANewPlayerAndIsSkippedOnlyForAnError() {
+    let ids = ["a", "b", "c"]
+    let start = PlaylistStart(index: 1, position: 40)
+    var playback = Playback(content: .playlist("PL1"))
+    #expect(
+      playback.ready(videos: ids, start: start, clock: 0) == [.load(index: 1, position: 40)])
+    #expect(playback.timePassed(clock: 9) == [])
+    #expect(playback.timePassed(clock: 10) == [.remake(index: 1)])
+    #expect(report(&playback, YouTubePlayerState.playing, at: 1, of: ids) == [])
+    #expect(playback.timePassed(clock: 60) == [])
+    #expect(
+      playback.ready(videos: ids, start: start, clock: 60) == [.load(index: 1, position: 40)])
+    #expect(playback.timePassed(clock: 1000) == [])
+    #expect(playback.failed(clock: 1000) == [.remake(index: 2)])
+    #expect(playback.ready(videos: ids, start: start, clock: 1001) == [.play(index: 2)])
+  }
+
+  @Test func aPlayerWithoutThePlaylistsVideosThatReportsNothingIsMadeAgainThreeTimes() {
+    var playback = Playback(content: .playlist("PL1"))
+    var actions: [PlaybackAction] = []
+    for attempt in 0..<5 {
+      let clock = Double(attempt) * 100
+      _ = playback.ready(videos: [], start: Self.beginning, clock: clock)
+      actions += playback.timePassed(clock: clock + 10)
+    }
+    #expect(actions == Array(repeating: .remake(index: 0), count: 3))
+  }
+
+  @Test func aVideoLeftPartwayThatReportsAnythingKeepsItsPlayer() {
+    let ids = ["a", "b"]
+    var playback = Playback(content: .playlist("PL1"))
+    _ = playback.ready(videos: ids, start: PlaylistStart(index: 1, position: 40), clock: 0)
+    _ = report(&playback, Self.unstarted, at: 1, of: ids)
+    #expect(playback.timePassed(clock: 100) == [])
+  }
+}
+
 @Suite struct PlayerPlaceTests {
   private func video(_ id: String) -> FeedItem {
     .video(

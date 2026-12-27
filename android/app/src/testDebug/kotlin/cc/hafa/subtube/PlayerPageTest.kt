@@ -5,6 +5,7 @@ import cc.hafa.subtube.core.FeedItem
 import cc.hafa.subtube.core.Playback
 import cc.hafa.subtube.core.PlaybackFeed
 import cc.hafa.subtube.core.PlayerState
+import cc.hafa.subtube.core.PlaylistControls
 import cc.hafa.subtube.core.PlaylistPlace
 import cc.hafa.subtube.core.PlaylistStart
 import cc.hafa.subtube.core.ProgressUpload
@@ -36,20 +37,52 @@ private class Saves : PlaybackFeed {
     override fun findItem(id: String): FeedItem? = null
 }
 
+/** A playlist's player that only writes down where it was started or made again and how often it was sent on. */
+private class Controls : PlaylistControls {
+    val starts: MutableList<PlaylistStart> = mutableListOf()
+    val remakes: MutableList<Int> = mutableListOf()
+    var skips: Int = 0
+
+    override fun load(start: PlaylistStart) {
+        starts.add(start)
+    }
+
+    override fun playAt(index: Int) {
+        starts.add(PlaylistStart(index, 0.0))
+    }
+
+    override fun playNext() {
+        skips += 1
+    }
+
+    override fun remake(index: Int) {
+        remakes.add(index)
+    }
+}
+
 /** The player page's reports and what may play: the token, a sheet over the player, and the app off the screen. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PlayerPageTest {
     private val saves = Saves()
+    private val controls = Controls()
     private val page = PlayerPage()
     private var pauses = 0
     private var resumes = 0
     private var ended = 0
 
-    private fun load(): String {
+    private fun load(isPlaylist: Boolean = false): String {
         page.pause = { pauses += 1 }
         page.resume = { resumes += 1 }
-        return page.load(Playback("video", isPlaylist = false, saves) { ended += 1 })
+        return page.load(Playback("video", isPlaylist, saves, controls) { ended += 1 })
+    }
+
+    /** Load a playlist of "a" and "b" whose player is ready and has reported the first. */
+    private fun loadPlaylist(): String {
+        val token = load(isPlaylist = true)
+        send("""{"token":"$token","kind":"playlist","videos":["a","b"]}""")
+        send("""{"token":"$token","kind":"state","code":-1,"index":0,"count":2}""")
+        return token
     }
 
     private fun send(message: String) {
@@ -75,13 +108,11 @@ class PlayerPageTest {
 
     @Test
     fun aPlaylistIsStartedWhereTheFeedSaysAndSavesItsPlayingVideo() {
-        val starts = ArrayList<PlaylistStart>()
-        page.startPlaylist = { start -> starts.add(start) }
-        val token = page.load(Playback("PL1", isPlaylist = true, saves) { ended += 1 })
+        val token = load(isPlaylist = true)
         send("""{"token":"other","kind":"playlist","videos":["a","b"]}""")
-        assertTrue(starts.isEmpty())
+        assertTrue(controls.starts.isEmpty())
         send("""{"token":"$token","kind":"playlist","videos":["a","b"]}""")
-        assertEquals(listOf(PlaylistStart(1, 42.0)), starts)
+        assertEquals(listOf(PlaylistStart(1, 42.0)), controls.starts)
         send("""{"token":"$token","kind":"state","code":1,"time":42,"duration":90,"video":"b","index":1,"count":2}""")
         send("""{"token":"$token","kind":"state","code":2,"time":45,"duration":90,"video":"b","index":1,"count":2}""")
         assertEquals(listOf<PlaylistPlace?>(PlaylistPlace("b", 0.75)), saves.places)
@@ -95,6 +126,65 @@ class PlayerPageTest {
         send("""{"token":"$token","kind":"error","code":150}""")
         assertEquals(1, ended)
         assertTrue(saves.uploads.isEmpty())
+    }
+
+    @Test
+    fun aPlaylistGoesOnFromTheVideoAnErrorNamesAndIsOverAtTheLast() {
+        val token = loadPlaylist()
+        send("""{"token":"other","kind":"error","code":150,"index":0,"count":2}""")
+        assertEquals(0, controls.skips)
+        send("""{"token":"$token","kind":"error","code":150,"index":0,"count":2}""")
+        assertEquals(1, controls.skips)
+        assertEquals(0, ended)
+        send("""{"token":"$token","kind":"error","code":150,"index":1,"count":2}""")
+        assertEquals(1, controls.skips)
+        assertEquals(1, ended)
+        assertTrue(saves.uploads.isEmpty())
+    }
+
+    @Test
+    fun aPlaylistThatGoesOnUnderASheetIsPausedUntilItCloses() {
+        val token = loadPlaylist()
+        page.cover(true)
+        send("""{"token":"$token","kind":"error","code":150,"index":0,"count":2}""")
+        assertEquals(1, controls.skips)
+        send("""{"token":"$token","kind":"state","code":1,"time":0,"duration":90,"video":"b","index":1,"count":2}""")
+        assertEquals(1, pauses)
+        page.cover(false)
+        assertEquals(1, resumes)
+    }
+
+    @Test
+    fun aPlaylistThatGoesOnOffTheScreenIsPausedAndStaysPaused() {
+        val token = loadPlaylist()
+        page.stop()
+        send("""{"token":"$token","kind":"error","code":150,"index":0,"count":2}""")
+        assertEquals(1, controls.skips)
+        send("""{"token":"$token","kind":"state","code":1,"time":0,"duration":90,"video":"b","index":1,"count":2}""")
+        assertEquals(2, pauses)
+        page.start()
+        assertEquals(0, resumes)
+    }
+
+    @Test
+    fun aPlayerMadeAgainUnderASheetOrOffTheScreenIsPausedWhenItPlays() {
+        for (stopped in listOf(false, true)) {
+            val token = load(isPlaylist = true)
+            page.cover(!stopped)
+            if (stopped) {
+                page.stop()
+            }
+            pauses = 0
+            controls.remakes.clear()
+            send("""{"token":"$token","kind":"playlist","videos":[]}""")
+            send("""{"token":"$token","kind":"error","code":150,"index":-1,"count":0}""")
+            assertEquals(listOf(1), controls.remakes)
+            send("""{"token":"$token","kind":"playlist","videos":["a","b"]}""")
+            send("""{"token":"$token","kind":"state","code":1,"time":0,"duration":90,"video":"b","index":1,"count":2}""")
+            assertEquals(1, pauses)
+        }
+        page.start()
+        assertEquals(0, resumes)
     }
 
     @Test

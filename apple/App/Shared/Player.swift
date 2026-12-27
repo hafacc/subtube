@@ -86,16 +86,21 @@ final class PlayerSession: Identifiable {
     self.place = place
     self.startedOn = startedOn
     self.queue = queue
+    let itemCount: Int?
     switch item {
-    case .video(let video): content = .video(video.videoId)
-    case .playlist(let playlist): content = .playlist(playlist.playlistId)
+    case .video(let video):
+      content = .video(video.videoId)
+      itemCount = nil
+    case .playlist(let playlist):
+      content = .playlist(playlist.playlistId)
+      itemCount = playlist.itemCount
     }
     self.item = item
     self.feed = feed
     self.startAt = startAt
     lastPosition = startAt
     settlesUntil = Date().addingTimeInterval(Self.settleTime)
-    playback = Playback(content: content, isLive: item.isLive)
+    playback = Playback(content: content, isLive: item.isLive, itemCount: itemCount)
   }
 
   /// How long a card keeps the player after it starts there or comes back from full screen.
@@ -141,6 +146,7 @@ final class PlayerSession: Identifiable {
           try? await Task.sleep(for: .milliseconds(250))
           guard let self else { return }
           self.checkCover()
+          self.perform(self.playback.timePassed(clock: ProcessInfo.processInfo.systemUptime))
         }
       }
       #if os(macOS)
@@ -293,6 +299,14 @@ final class PlayerSession: Identifiable {
           place: place)
       case .markWatched:
         feed?.markWatched(item.id)
+      case .play(let index):
+        page?.evaluateJavaScript("playAt(\(index))")
+      case .load(let index, let position):
+        page?.evaluateJavaScript("loadAt(\(index), \(position))")
+      case .remake(let index):
+        page?.evaluateJavaScript("makePlayer(\(index))")
+      case .nextVideo:
+        page?.evaluateJavaScript("nextVideo()")
       case .ended:
         feed?.playbackEnded(self)
       }
@@ -310,13 +324,17 @@ final class PlayerSession: Identifiable {
     case "loadFailed":
       loadFailed = true
     case "error":
-      // a video that can't play is over; a playlist's player skips it itself
-      if case .video = content {
-        feed?.playbackEnded(self)
-      }
+      perform(
+        playback.failed(
+          clock: ProcessInfo.processInfo.systemUptime,
+          playlistIndex: message["playlistIndex"] as? Int,
+          playlistLength: message["playlistLength"] as? Int))
     case "playlistReady":
-      if let start = feed?.playlistStart(item.id, videos: message["videos"] as? [String] ?? []) {
-        page?.evaluateJavaScript("startPlaylist(\(start.index), \(start.position))")
+      let videos = message["videos"] as? [String] ?? []
+      if let start = feed?.playlistStart(item.id, videos: videos) {
+        perform(
+          playback.ready(
+            videos: videos, start: start, clock: ProcessInfo.processInfo.systemUptime))
       }
     case "time":
       perform(
@@ -348,6 +366,7 @@ final class PlayerSession: Identifiable {
   fileprivate func reload() {
     if !closed, let page {
       covered = false
+      playback.restarted()
       page.loadHTMLString(
         PlayerPage.html(for: content, startAt: lastPosition), baseURL: PlayerPage.identity)
     }
@@ -459,7 +478,7 @@ enum PlayerPage {
     var config: [String: Any]
     switch content {
     case .video(let videoId):
-      config = ["kind": "videos", "videoIds": [videoId], "start": startAt]
+      config = ["kind": "video", "videoId": videoId, "start": startAt]
     case .playlist(let playlistId): config = ["kind": "playlist", "playlistId": playlistId]
     }
     config["identity"] = identity?.absoluteString ?? ""
@@ -475,7 +494,7 @@ enum PlayerPage {
       <html><head>
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#player{width:100%;height:100%}</style>
-      </head><body><div id="player"></div>
+      </head><body>
       <script>
       const config = \(json);
       let player = null;
@@ -501,69 +520,102 @@ enum PlayerPage {
         }
       }
       const post = (message) => window.webkit.messageHandlers.\(messageHandler).postMessage(message);
-      const report = (event, state) => {
+      const report = (event, details) => {
         const playlist = player.getPlaylist ? player.getPlaylist() : null;
         post({
           event,
-          state,
+          ...details,
           time: player.getCurrentTime ? player.getCurrentTime() : 0,
           duration: player.getDuration ? player.getDuration() : 0,
           playlistIndex: player.getPlaylistIndex ? player.getPlaylistIndex() : null,
           playlistLength: playlist ? playlist.length : null,
-          video: config.kind === "playlist" && player.getVideoData ? player.getVideoData().video_id : null,
+          video: config.kind === "playlist" && player.getVideoData ? player.getVideoData()?.video_id : null,
         });
       };
-      // the app's answer to "playlistReady": where the playlist starts
-      function startPlaylist(index, startSeconds) {
+      // the app answers "playlistReady" with one of these two
+      function playAt(index) {
+        player.playVideoAt(index);
+      }
+      function loadAt(index, startSeconds) {
         player.loadPlaylist({ list: config.playlistId, listType: "playlist", index, startSeconds });
+      }
+      function nextVideo() {
+        player.nextVideo();
       }
       const tag = document.createElement("script");
       tag.src = "https://www.youtube.com/iframe_api";
       tag.onerror = () => post({ event: "loadFailed" });
       document.head.appendChild(tag);
-      function onYouTubeIframeAPIReady() {
-        // a video is loaded from its id in onReady: passing videoId with the
-        // playlist param unreliably drops the first id. A playlist is only
-        // cued here: once ready its videos are known, and the app says
-        // which to start at.
+      let made = 0;
+      // make the player, in place of any before it, with the playlist's video at `index`
+      function makePlayer(index) {
+        made += 1;
+        const mine = made;
+        if (player) {
+          player.destroy();
+          document.getElementById("player")?.remove();
+        }
+        const element = document.createElement("div");
+        element.id = "player";
+        document.body.prepend(element);
+        // a playlist is only cued here: once ready its videos are known, and
+        // the app says which to start at
         const playerVars = config.kind === "playlist"
           ? { rel: 0, playsinline: 1, fs: 1, listType: "playlist", list: config.playlistId }
           : { rel: 0, playsinline: 1, fs: 1 };
+        if (index > 0) {
+          // counted from 1
+          playerVars.index = index + 1;
+        }
         if (config.identity) {
           playerVars.origin = config.identity;
           playerVars.widget_referrer = config.identity;
         }
-        player = new YT.Player("player", {
+        player = new YT.Player(element, {
           width: "100%",
           height: "100%",
           playerVars,
           events: {
             onReady: (event) => {
+              if (mine !== made) {
+                return;
+              }
               if (config.mute) {
                 event.target.mute();
               }
-              if (config.kind === "videos") {
-                event.target.loadPlaylist(config.videoIds, 0, config.start);
+              if (config.kind === "video") {
+                // unlike a list of one, this reports a video that can't play
+                event.target.loadVideoById({ videoId: config.videoId, startSeconds: config.start });
               } else {
                 post({ event: "playlistReady", videos: event.target.getPlaylist() || [] });
               }
             },
             onStateChange: (event) => {
+              if (mine !== made) {
+                return;
+              }
               if (coverPending && event.data === YT.PlayerState.PLAYING) {
                 coverPending = false;
                 coverPaused = true;
                 event.target.pauseVideo();
               }
-              report("state", event.data);
+              report("state", { state: event.data });
             },
-            onError: (event) => post({ event: "error", code: event.data }),
+            onError: (event) => {
+              if (mine === made) {
+                report("error", { code: event.data });
+              }
+            },
           },
         });
         // read when the frame's page loads, so it must be set before then
         player.getIframe().allowFullscreen = true;
+      }
+      function onYouTubeIframeAPIReady() {
+        makePlayer(0);
         setInterval(() => {
           if (player.getPlayerState && player.getPlayerState() === YT.PlayerState.PLAYING) {
-            report("time", null);
+            report("time");
           }
         }, 1000);
       }

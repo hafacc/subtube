@@ -186,7 +186,23 @@ the pbxproj.
   every 5 s on the device, for Drive on pause and on
   `save(upload:)`, `watched` at the reported end; nothing for
   a live broadcast, which is marked when it ends, as a playlist is when its
-  last video does), `FeedLoader`
+  last video does; `failed`: a video the player reports an error for is
+  over, unmarked; YouTube's player stops at such a video in a playlist, so
+  the playlist is sent on with `.nextVideo`, once per video, and is over,
+  unmarked, at the last one or when the player hasn't said within
+  `placeWait`, 5 s, which video it is at; a skipped video is never saved as
+  the playlist's place; a playlist whose first video can't play reports that
+  before any state, names none of its videos and then takes no other of
+  them, so `.remake` has the page make the player again with the `index`
+  parameter (counted from 1) one further, until a video can play; its place
+  is then looked up as usual; after `itemCount` videos, or `maxBadStarts`,
+  25, that can't play, the playlist is over, unmarked; that is also how one
+  that can't be loaded ends; when `.load` has reported nothing for
+  `silentWait`, 10 s, the player is made again at that same video, once:
+  only a reported error skips a video, so a slow one is never skipped;
+  about one player in a hundred comes without the playlist's videos and
+  reports nothing at all, and is made again in the same way,
+  `maxBlankStarts`, 3, times at most), `FeedLoader`
   (`needsShorts`: uploads with Shorts on Hide or Only; `fetchChannelItems`
   asks for the `UUSH` list only then, and `ChannelItems.shorts` records
   whether it was read; `completeItems` returns what is there when it
@@ -308,12 +324,17 @@ the pbxproj.
   from the bundle, as YouTube asks of a native app —
   so a view showing it can go and come back without restarting it; the page
   posts the player's state and, each second while playing, its position,
-  with the playing video's id for a playlist; a playlist is only cued, and
+  with the playing video's id for a playlist; a video is loaded with
+  `loadVideoById`, since `loadPlaylist` with one id reports no error when it
+  can't play; a playlist is only cued, and
   once ready the page posts its videos (`playlistReady`) and the session
-  answers with the page's `startPlaylist(index, seconds)`;
-  every 250 ms it checks whether the web view is in no window, in a hidden
-  or minimized window, or under a sheet or anything else presented, and
-  pauses the video through the page's `cover()`, which plays it again once
+  answers as `Playback.ready` says: `playVideoAt`, since `loadPlaylist`
+  hangs with no error when the video it starts at can't play, and
+  `loadPlaylist` only to start partway into a video or when the player has
+  no list;
+  every 250 ms it has `Playback` check its waits, and
+  checks whether the web view is in no window, in a hidden or minimized
+  window, or under a sheet or anything else presented, and pauses the video through the page's `cover()`, which plays it again once
   clear; a `cover()` that comes before YouTube's player is ready is kept
   and pauses the video as it starts, and one the page had no script for yet
   is asked again; a card's player in no window for a second is minimized;
@@ -322,7 +343,7 @@ the pbxproj.
   while its list scrolls it into view; `PlayerNavigation` opens a link
   pressed in YouTube's player in the browser, and loads the page again
   where the video was when the web view's process dies; the page's
-  `onError` ends a video like its end does, without marking it;
+  `onError` report goes to `Playback.failed`;
   the checks end with the session, and `webView` is nil once it is closed;
   `isFullScreen`: the web view is in a view that is not a `PlayerHolder`,
   so YouTube's full screen has it — until it is back there is no covered
