@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertDialog, Popover } from "bits-ui";
-  import { feedbackUrl, sourceUrl } from "../lib/config";
+  import { devicesUrl, feedbackUrl, sourceUrl } from "../lib/config";
   import type { Account } from "../lib/session.svelte";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
@@ -156,6 +156,9 @@
           >
           <a href={sourceUrl} target="_blank" rel="noopener noreferrer"
             >Source code</a
+          >
+          <a href={devicesUrl} target="_blank" rel="noopener noreferrer"
+            >Other devices</a
           >
         </div>
 

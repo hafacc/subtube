@@ -18,7 +18,12 @@
   import { withToken } from "../lib/auth";
   import { mostCommonShorts, SHORTS_OPTIONS } from "../lib/channel-summary";
   import { START_OPTIONS, type StartFrom } from "../lib/chips";
-  import { chromeWebStoreUrl, feedbackUrl, sourceUrl } from "../lib/config";
+  import {
+    chromeWebStoreUrl,
+    devicesUrl,
+    feedbackUrl,
+    sourceUrl,
+  } from "../lib/config";
   import { SignInRequiredError, shownMessage } from "../lib/errors";
   import { handOffPrefetched, Prefetch } from "../lib/feed.svelte";
   import { recheckPlatform } from "../lib/platform";
@@ -670,6 +675,9 @@
     <a href={feedbackUrl} target="_blank" rel="noopener noreferrer">Feedback</a>
     <a href={sourceUrl} target="_blank" rel="noopener noreferrer"
       >Source code</a
+    >
+    <a href={devicesUrl} target="_blank" rel="noopener noreferrer"
+      >Other devices</a
     >
   </footer>
 </div>

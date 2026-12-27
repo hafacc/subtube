@@ -6,6 +6,7 @@
   import Logo from "../../components/Logo.svelte";
   import PageHead from "../../components/PageHead.svelte";
   import {
+    devicesUrl,
     feedbackUrl,
     privacyUrl,
     sourceUrl,
@@ -160,6 +161,7 @@
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer"
           >Source code</a
         >
+        <a href={devicesUrl}>Other devices</a>
       </p>
     </section>
   </main>

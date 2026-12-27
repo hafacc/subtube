@@ -34,6 +34,9 @@ const val FEEDBACK_URL: String = "https://github.com/hafacc/subtube/issues"
 /** Where Settings' "Source code" leads. */
 const val SOURCE_URL: String = "https://github.com/hafacc/subtube"
 
+/** Where Settings' "Other devices" leads: the website's page linking to every version of SubTube. */
+const val DEVICES_URL: String = "https://subtube.hafa.cc/devices"
+
 /** Where the "Videos from YouTube" line leads. */
 const val YOUTUBE_URL: String = "https://www.youtube.com/"
 

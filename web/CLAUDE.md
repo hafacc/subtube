@@ -66,11 +66,22 @@ backdrop is at z-index 25: under the player in a wide window, over it in a
 narrow one, as Settings is. A click with a modifier key still opens the
 website's page. Setup's footer, the channel sidebar's foot, Settings and
 the `GetApp` / `ExtensionRequired` footers have "Privacy policy", "Terms",
-"Support", "Feedback" and "Source code" side by side, wrapping when narrow;
-"Feedback" opens the project's GitHub issues (`feedbackUrl`) and "Source
-code" the repository (`sourceUrl`) in a new tab. Setup's sign-in screen has the line "By
+"Support", "Feedback", "Source code" and "Other devices" side by side,
+wrapping when narrow; "Feedback" opens the project's GitHub issues
+(`feedbackUrl`), "Source code" the repository (`sourceUrl`) and "Other
+devices" the page below (`devicesUrl`), each in a new tab. Setup's sign-in screen has the line "By
 signing in, you agree to SubTube's Terms and Privacy Policy." under its
 button. Their wording is approved text; don't reword it.
+
+## Other devices page (`src/routes/devices/`)
+
+https://subtube.hafa.cc/devices says briefly what SubTube is and links to
+every version of it: the App Store for iPhone and iPad and for Mac, the site
+and the Chrome Web Store extension for Chrome, `/#beta` for Android. Every
+app's "Other devices" ("Other Devices" on iPhone and Mac) link opens it, and
+those two apps may not name Android themselves, so this page does. It is
+plain HTML with no script (`csr = false`), so it works in any browser; its
+footer has the other pages' links without its own.
 
 ## Android beta (`BetaDialog`, `lib/beta.svelte.ts`)
 
@@ -91,7 +102,7 @@ https://subtube.hafa.cc/delete, the address the stores ask for: sign in and
 delete the profile in any browser, with no extension. It is laid out as
 `ExtensionRequired` and `GetApp` are: the brand over one card (a trash badge,
 the title, the text, one button, and the footer's "Privacy policy", "Terms",
-"Support", "Feedback" and "Source code", plain links to the website's pages), with the feed's Sunflower check disk once deleted. "Sign in with
+"Support", "Feedback", "Source code" and "Other devices", plain links to the website's pages), with the feed's Sunflower check disk once deleted. "Sign in with
 Google" sends the browser to Google (`signInUrl` in `lib/web-sign-in.ts`:
 the extension's web client, `oauthClientId` in `config.ts`, the app-folder
 scope only, always the account chooser), which returns to the page with a
