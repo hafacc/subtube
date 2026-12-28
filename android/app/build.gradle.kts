@@ -23,8 +23,8 @@ android {
         applicationId = "cc.hafa.subtube"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.3.4"
+        versionCode = 10
+        versionName = "0.3.5"
     }
 
     // storeFile, storePassword, keyAlias and keyPassword come from android/keystore.properties
