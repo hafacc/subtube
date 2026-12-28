@@ -448,11 +448,15 @@ the pbxproj.
   heading over its items as bullets; selectable, links in `Color.gold`;
   `InfoPageSheet`, the page with "Done": in a `NavigationStack` on iOS),
   `SettingsViews` (also `Links`, the addresses the apps link to;
-  `LegalLinks`, "Privacy Policy", "Terms", "Support", "Feedback" and
-  "Source Code" side by side in Settings, in two rows where one doesn't fit:
+  `LegalLinks`, "Privacy Policy", "Terms", "Support", "Feedback",
+  "Source Code" and "Other Devices" side by side in Settings, in two rows
+  where one doesn't fit, three where two don't:
   the first three show their page — pushed on iOS's Settings
-  stack, a sheet from the Mac Settings window's Account pane — and Feedback
-  and Source Code open the GitHub issue list and the repository in the browser;
+  stack, a sheet from the Mac Settings window's Account pane — and Feedback,
+  Source Code and Other Devices open the GitHub issue list, the repository
+  and https://subtube.hafa.cc/devices in the browser; that page also offers
+  the Android app, which these apps must never mention (App Store rule
+  2.3.10);
   `YouTubeAttribution`, "Videos from YouTube" as a small muted link to
   youtube.com, text only: after the last card or the empty text of the feed
   and of a channel's page, not while `FeedModel.showsSkeletons`, and at the

@@ -32,7 +32,8 @@
       <p>
         <a href="/privacy">Privacy policy</a> · <a href="/terms">Terms</a> ·
         <a href="/support">Support</a> ·
-        <a href="/#beta">Android beta</a>
+        <a href="/#beta">Android beta</a> ·
+        <a href="/devices">Other devices</a>
       </p>
     </main>
   </noscript>

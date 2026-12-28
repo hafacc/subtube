@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Toggle } from "bits-ui";
   import { HeldChannelOrder, orderChannels } from "../lib/channel-order";
-  import { feedbackUrl, sourceUrl } from "../lib/config";
+  import { devicesUrl, feedbackUrl, sourceUrl } from "../lib/config";
   import type { FeedController } from "../lib/feed.svelte";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
@@ -129,6 +129,9 @@
         >
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer"
           >Source code</a
+        >
+        <a href={devicesUrl} target="_blank" rel="noopener noreferrer"
+          >Other devices</a
         >
       </div>
       <div class="attribution">

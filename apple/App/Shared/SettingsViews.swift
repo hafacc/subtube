@@ -115,13 +115,16 @@ enum Links {
   static let support = URL(string: "https://subtube.hafa.cc/support")!
   static let feedback = URL(string: "https://github.com/hafacc/subtube/issues")!
   static let source = URL(string: "https://github.com/hafacc/subtube")!
+  /// The website's page linking to every version of SubTube.
+  static let devices = URL(string: "https://subtube.hafa.cc/devices")!
   static let youTube = URL(string: "https://www.youtube.com/")!
 }
 
-/// "Privacy Policy", "Terms", "Support", "Feedback" and "Source Code" side by
-/// side, or in two rows where one doesn't fit: the first three show their page
-/// through `show`, the last two open the issue list and the repository in the
-/// browser.
+/// "Privacy Policy", "Terms", "Support", "Feedback", "Source Code" and "Other
+/// Devices" side by side, or in two rows where one doesn't fit, or three where
+/// two don't: the first three show their page through `show`,
+/// the last three open the issue list, the repository and the website's page
+/// of every version of SubTube in the browser.
 struct LegalLinks: View {
   let show: (InfoPageKind) -> Void
 
@@ -135,6 +138,20 @@ struct LegalLinks: View {
         HStack(spacing: 16) { pages }
         HStack(spacing: 16) { browserLinks }
       }
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 16) {
+          privacyPolicy
+          terms
+        }
+        HStack(spacing: 16) {
+          support
+          feedback
+        }
+        HStack(spacing: 16) {
+          sourceCode
+          otherDevices
+        }
+      }
     }
     #if os(macOS)
       // the link style draws the system's blue, whatever the tint
@@ -147,14 +164,39 @@ struct LegalLinks: View {
   }
 
   @ViewBuilder private var pages: some View {
-    Button(Strings.privacyPolicy) { show(.privacy) }
-    Button(Strings.terms) { show(.terms) }
-    Button(Strings.support) { show(.support) }
+    privacyPolicy
+    terms
+    support
   }
 
   @ViewBuilder private var browserLinks: some View {
+    feedback
+    sourceCode
+    otherDevices
+  }
+
+  private var privacyPolicy: some View {
+    Button(Strings.privacyPolicy) { show(.privacy) }
+  }
+
+  private var terms: some View {
+    Button(Strings.terms) { show(.terms) }
+  }
+
+  private var support: some View {
+    Button(Strings.support) { show(.support) }
+  }
+
+  private var feedback: some View {
     Link(Strings.feedback, destination: Links.feedback)
+  }
+
+  private var sourceCode: some View {
     Link(Strings.sourceCode, destination: Links.source)
+  }
+
+  private var otherDevices: some View {
+    Link(Strings.otherDevices, destination: Links.devices)
   }
 }
 

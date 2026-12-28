@@ -472,9 +472,10 @@ every client shares is in `../shared/`.
   - `ui/Links.kt` — the links out of the app (`openInBrowser`, and
     `linkStyles`, how a link in running text looks). Settings
     ends with "Privacy policy", "Terms", "Support" (the in-app pages),
-    "Feedback" (https://github.com/hafacc/subtube/issues) and "Source code"
-    (https://github.com/hafacc/subtube), both in the browser, side by side,
-    wrapping under a large font; first run's sign-in step has
+    "Feedback" (https://github.com/hafacc/subtube/issues), "Source code"
+    (https://github.com/hafacc/subtube) and "Other devices"
+    (https://subtube.hafa.cc/devices), all three in the browser, side by side,
+    wrapping onto a second line; first run's sign-in step has
     `SignInAgreement` ("By signing in, you agree to SubTube's Terms and
     Privacy Policy.", both linked to the in-app pages) under its button, which is
     `GoogleSignInButton` (`ui/Components.kt`): Google's standard button, its

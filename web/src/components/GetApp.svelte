@@ -3,6 +3,7 @@
   import {
     appStoreUrl,
     chromeWebStoreUrl,
+    devicesUrl,
     feedbackUrl,
     macAppStoreUrl,
     sourceUrl,
@@ -101,6 +102,9 @@
     <a href={feedbackUrl} target="_blank" rel="noopener noreferrer">Feedback</a>
     <a href={sourceUrl} target="_blank" rel="noopener noreferrer"
       >Source code</a
+    >
+    <a href={devicesUrl} target="_blank" rel="noopener noreferrer"
+      >Other devices</a
     >
   </p>
 </div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { feedbackUrl, sourceUrl } from "../lib/config";
+  import { devicesUrl, feedbackUrl, sourceUrl } from "../lib/config";
   import Icon from "./Icon.svelte";
   import InfoLink from "./InfoLink.svelte";
   import Logo from "./Logo.svelte";
@@ -43,6 +43,9 @@
         >
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer"
           >Source code</a
+        >
+        <a href={devicesUrl} target="_blank" rel="noopener noreferrer"
+          >Other devices</a
         >
       </p>
     </section>

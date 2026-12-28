@@ -44,6 +44,10 @@
     playCircle: '<circle cx="12" cy="12" r="10"/><path d="M10 8l6 4-6 4z"/>',
     laptop:
       '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>',
+    phone:
+      '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/>',
+    browser:
+      '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4M2 8h20M6 4v4"/>',
     external:
       '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   } as const;

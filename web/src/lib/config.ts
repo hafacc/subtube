@@ -37,6 +37,9 @@ export const termsUrl = "/terms";
 /** The support page, a page of its own beside the app (`src/routes/(policy)/support`), like the privacy policy. */
 export const supportUrl = "/support";
 
+/** The page that says what SubTube is and links to every version of it (`src/routes/devices`), built with no script. */
+export const devicesUrl = "/devices";
+
 /** Where feedback goes: the project's GitHub issues. */
 export const feedbackUrl = "https://github.com/hafacc/subtube/issues";
 
