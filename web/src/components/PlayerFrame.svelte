@@ -73,34 +73,51 @@
           namespace.PlayerState,
           () => onended(opened),
           () => ontoggle?.(),
+          () => {
+            player?.destroy();
+            makePlayer();
+          },
         );
         playback = current;
-        const element = document.createElement("div");
-        host.appendChild(element);
-        player = new namespace.Player(element, {
-          width: "100%",
-          height: "100%",
-          playerVars: current.playerVars,
-          events: {
-            onReady: (event) => {
-              if (!cancelled) {
-                current.ready(event.target);
-                onready?.(event.target.getIframe(), event.target);
-              }
+        let made = 0;
+        const makePlayer = () => {
+          made += 1;
+          const mine = made;
+          const isCurrent = () => !cancelled && mine === made;
+          const element = document.createElement("div");
+          host.appendChild(element);
+          player = new namespace.Player(element, {
+            width: "100%",
+            height: "100%",
+            playerVars: current.playerVars,
+            events: {
+              onReady: (event) => {
+                if (isCurrent()) {
+                  current.ready(event.target);
+                  onready?.(event.target.getIframe(), event.target);
+                }
+              },
+              onStateChange: (event) => {
+                if (isCurrent()) {
+                  // before the end is passed on, which may be this frame's last moment
+                  const data = event.target.getVideoData();
+                  if (data) {
+                    ondata?.(opened, data);
+                  }
+                  current.stateChanged(event.data, event.target);
+                }
+              },
+              onError: () => {
+                if (isCurrent()) {
+                  current.failed();
+                }
+              },
             },
-            onStateChange: (event) => {
-              // before the end is passed on, which may be this frame's last moment
-              const data = event.target.getVideoData();
-              if (data) {
-                ondata?.(opened, data);
-              }
-              current.stateChanged(event.data, event.target);
-            },
-            onError: () => current.failed(),
-          },
-        });
-        // read when the frame's page loads, so it must be set before then
-        player.getIframe().allowFullscreen = true;
+          });
+          // read when the frame's page loads, so it must be set before then
+          player.getIframe().allowFullscreen = true;
+        };
+        makePlayer();
       })
       .catch(() => {
         if (!cancelled) {

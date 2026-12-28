@@ -7,7 +7,7 @@ import type { YouTubePlayer } from "./youtube-player";
 const STATES = { PLAYING: 1, PAUSED: 2, ENDED: 0 };
 
 type Call =
-  | { load: string[]; start: number | undefined }
+  | { load: string; start: number }
   | { list: string; index: number; start: number }
   | {
       id: string;
@@ -21,7 +21,10 @@ type Call =
   | "ended"
   | "toggled"
   | "pause"
-  | "play";
+  | "play"
+  | "next"
+  | { remake: string | number | undefined }
+  | { at: number };
 
 /** A playback of `item` over a fake player and feed, with everything it did in order. */
 function playing(
@@ -31,10 +34,15 @@ function playing(
     liveStatus?: LiveStatus;
     playlist?: string[];
     playlistStart?: { index: number; position: number };
+    itemCount?: number;
   } = {},
 ): {
   playback: Playback;
-  player: YouTubePlayer & { time: number; index: number };
+  player: YouTubePlayer & {
+    time: number;
+    index: number;
+    videos: string[] | null;
+  };
   calls: Call[];
 } {
   const calls: Call[] = [];
@@ -49,6 +57,17 @@ function playing(
     thumbnail: "",
     liveStatus: options.liveStatus,
   };
+  const playlistEntry: FeedItem = {
+    kind: "playlist",
+    playlistId: item.id,
+    channelId: "UC1",
+    channelTitle: "Chan",
+    title: item.id,
+    description: "",
+    publishedAt: "2026-01-01T00:00:00Z",
+    thumbnail: "",
+    itemCount: options.itemCount ?? 0,
+  };
   const feed: PlaybackFeed = {
     recordProgress: (id, position, duration, ended, upload, place) => {
       if (place === undefined) {
@@ -62,11 +81,18 @@ function playing(
     },
     resumeAt: () => options.resumeAt ?? 0,
     playlistStart: () => options.playlistStart ?? { index: 0, position: 0 },
-    findItem: () => (item.kind === "video" ? entry : undefined),
+    findItem: () => {
+      if (item.kind === "video") {
+        return entry;
+      } else {
+        return options.itemCount === undefined ? undefined : playlistEntry;
+      }
+    },
   };
   const player = {
     time: 0,
     index: 0,
+    videos: options.playlist ?? null,
     destroy: () => undefined,
     pauseVideo: () => {
       calls.push("pause");
@@ -74,25 +100,28 @@ function playing(
     playVideo: () => {
       calls.push("play");
     },
+    playVideoAt: (index: number) => {
+      calls.push({ at: index });
+    },
+    nextVideo: () => {
+      calls.push("next");
+    },
     getIframe: () => {
       throw new Error("no iframe in tests");
     },
-    loadPlaylist: (
-      playlist:
-        | string[]
-        | { list: string; index: number; startSeconds: number },
-      _index?: number,
-      start?: number,
-    ) => {
-      if (Array.isArray(playlist)) {
-        calls.push({ load: playlist, start });
-      } else {
-        calls.push({
-          list: playlist.list,
-          index: playlist.index,
-          start: playlist.startSeconds,
-        });
-      }
+    loadVideoById: (video: { videoId: string; startSeconds: number }) => {
+      calls.push({ load: video.videoId, start: video.startSeconds });
+    },
+    loadPlaylist: (playlist: {
+      list: string;
+      index: number;
+      startSeconds: number;
+    }) => {
+      calls.push({
+        list: playlist.list,
+        index: playlist.index,
+        start: playlist.startSeconds,
+      });
     },
     getCurrentTime: () => player.time,
     getDuration: () => 600,
@@ -100,10 +129,10 @@ function playing(
       video_id: options.playlist?.[player.index] ?? item.id,
       title: "Title",
     }),
-    getPlaylist: () => options.playlist ?? null,
+    getPlaylist: () => player.videos,
     getPlaylistIndex: () => player.index,
   };
-  const playback = new Playback(
+  const playback: Playback = new Playback(
     item,
     feed,
     STATES,
@@ -112,6 +141,9 @@ function playing(
     },
     () => {
       calls.push("toggled");
+    },
+    () => {
+      calls.push({ remake: playback.playerVars.index });
     },
   );
   return { playback, player, calls };
@@ -124,7 +156,7 @@ describe("Playback of a video", () => {
   test("starts where it was left", () => {
     const { playback, player, calls } = playing(VIDEO, { resumeAt: 42 });
     playback.ready(player);
-    expect(calls).toEqual([{ load: ["v1"], start: 42 }]);
+    expect(calls).toEqual([{ load: "v1", start: 42 }]);
   });
 
   test("saves nothing before it has played", () => {
@@ -132,7 +164,7 @@ describe("Playback of a video", () => {
     playback.ready(player);
     playback.tick();
     playback.save("soon");
-    expect(calls).toEqual([{ load: ["v1"], start: 0 }]);
+    expect(calls).toEqual([{ load: "v1", start: 0 }]);
   });
 
   test("saves on this device while playing and uploads on pause", () => {
@@ -236,6 +268,8 @@ describe("Playback under a cover", () => {
 });
 
 describe("Playback the player reports an error for", () => {
+  const UNSTARTED = -1;
+
   test("a video is over, unmarked, and nothing more is saved", () => {
     const { playback, player, calls } = playing(VIDEO);
     playback.ready(player);
@@ -246,14 +280,226 @@ describe("Playback the player reports an error for", () => {
     expect(calls).toEqual(["ended"]);
   });
 
-  test("a playlist goes on, as its player skips the video", () => {
-    const { playback, player, calls } = playing(PLAYLIST, {
-      playlist: ["a", "b"],
-    });
+  /** A playlist whose player is at the video at `index`, which hasn't started. */
+  function playlistAt(
+    playlist: string[],
+    index: number,
+  ): ReturnType<typeof playing> {
+    const made = playing(PLAYLIST, { playlist });
+    made.playback.ready(made.player);
+    made.player.index = index;
+    made.playback.stateChanged(UNSTARTED, made.player);
+    made.calls.length = 0;
+    return made;
+  }
+
+  test("a playlist goes on to its next video", () => {
+    const { playback, calls } = playlistAt(["a", "b", "c"], 1);
+    playback.failed();
+    expect(calls).toEqual(["next"]);
+  });
+
+  test("a playlist goes on once when the same video's error is repeated", () => {
+    const { playback, player, calls } = playlistAt(["a", "b", "c"], 0);
+    playback.failed();
+    playback.failed();
+    playback.stateChanged(UNSTARTED, player);
+    playback.failed();
+    expect(calls).toEqual(["next"]);
+  });
+
+  test("a playlist goes past several in a row and is over, unmarked, at the last", () => {
+    const { playback, player, calls } = playlistAt(["a", "b", "c"], 0);
+    for (const index of [0, 1, 2]) {
+      player.index = index;
+      playback.stateChanged(UNSTARTED, player);
+      playback.failed();
+    }
+    playback.failed();
+    playback.stateChanged(STATES.ENDED, player);
+    playback.save("soon");
+    expect(calls).toEqual(["next", "next", "ended"]);
+  });
+
+  test("a playlist goes on again from a video the user went back to", () => {
+    const { playback, player, calls } = playlistAt(["a", "b", "c"], 1);
+    playback.failed();
+    player.index = 0;
+    playback.stateChanged(STATES.PLAYING, player);
+    player.index = 1;
+    playback.stateChanged(UNSTARTED, player);
+    playback.failed();
+    expect(calls).toEqual(["next", "next"]);
+  });
+
+  test("a playlist goes on once its player says where it is", () => {
+    const { playback, player, calls } = playing(PLAYLIST);
     playback.ready(player);
+    player.index = -1;
+    playback.stateChanged(UNSTARTED, player);
     calls.length = 0;
     playback.failed();
     expect(calls).toEqual([]);
+    player.videos = ["a", "b"];
+    player.index = 0;
+    playback.stateChanged(UNSTARTED, player);
+    playback.stateChanged(UNSTARTED, player);
+    playback.tick();
+    expect(calls).toEqual(["next"]);
+  });
+
+  test("a playlist whose player never says where it is is over at the next tick, unmarked", () => {
+    const { playback, player, calls } = playing(PLAYLIST);
+    playback.ready(player);
+    player.index = -1;
+    playback.stateChanged(UNSTARTED, player);
+    calls.length = 0;
+    playback.failed();
+    playback.tick();
+    playback.tick();
+    expect(calls).toEqual(["ended"]);
+  });
+
+  /** A playlist whose player reported an error for the first video, before any state. */
+  function badFirst(
+    options: Parameters<typeof playing>[1] = {},
+  ): ReturnType<typeof playing> {
+    const made = playing(PLAYLIST, options);
+    made.player.videos = null;
+    made.playback.ready(made.player);
+    made.calls.length = 0;
+    made.playback.failed();
+    return made;
+  }
+
+  test("a playlist whose first videos can't play is made again at each next one", () => {
+    const { playback, player, calls } = badFirst();
+    playback.failed();
+    playback.ready(player);
+    playback.failed();
+    expect(calls).toEqual([
+      { remake: 2 },
+      { list: "PL1", index: 1, start: 0 },
+      { remake: 3 },
+    ]);
+    calls.length = 0;
+    player.videos = ["a", "b", "c", "d"];
+    playback.ready(player);
+    expect(calls).toEqual([{ at: 2 }]);
+  });
+
+  test("a playlist whose first video can't play starts where it was left", () => {
+    for (const position of [0, 40]) {
+      const { playback, player, calls } = badFirst({
+        playlistStart: { index: 2, position },
+      });
+      calls.length = 0;
+      player.videos = ["a", "b", "c"];
+      playback.ready(player);
+      expect(calls).toEqual([
+        position === 0 ? { at: 2 } : { list: "PL1", index: 2, start: 40 },
+      ]);
+    }
+  });
+
+  test("a playlist none of whose videos can play is over, unmarked", () => {
+    const { playback, player, calls } = badFirst({ itemCount: 2 });
+    playback.ready(player);
+    playback.failed();
+    playback.failed();
+    playback.tick();
+    playback.tick();
+    playback.tick();
+    expect(calls).toEqual([
+      { remake: 2 },
+      { list: "PL1", index: 1, start: 0 },
+      "ended",
+    ]);
+  });
+
+  test("a playlist of unknown length is over after 25 videos that can't play", () => {
+    const { playback, player, calls } = badFirst();
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      playback.ready(player);
+      playback.failed();
+    }
+    expect(calls.filter((call) => call === "ended").length).toBe(1);
+    expect(
+      calls.filter((call) => typeof call === "object" && "remake" in call)
+        .length,
+    ).toBe(24);
+  });
+
+  test("a video left partway that reports nothing gets a new player, and is skipped only for an error", () => {
+    const { playback, player, calls } = playing(PLAYLIST, {
+      playlist: ["a", "b", "c"],
+      playlistStart: { index: 1, position: 40 },
+    });
+    const resumed = { list: "PL1", index: 1, start: 40 };
+    playback.ready(player);
+    playback.tick();
+    expect(calls).toEqual([resumed]);
+    playback.tick();
+    expect(calls).toEqual([resumed, { remake: 2 }]);
+    playback.tick();
+    playback.ready(player);
+    for (let count = 0; count < 5; count += 1) {
+      playback.tick();
+    }
+    expect(calls).toEqual([resumed, { remake: 2 }, resumed]);
+    playback.failed();
+    playback.ready(player);
+    expect(calls.slice(3)).toEqual([{ remake: 3 }, { at: 2 }]);
+  });
+
+  test("a player that comes without the playlist's videos and reports nothing is made again, three times", () => {
+    const { playback, player, calls } = playing(PLAYLIST);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      playback.ready(player);
+      playback.tick();
+      playback.tick();
+    }
+    expect(
+      calls.filter((call) => typeof call === "object" && "remake" in call)
+        .length,
+    ).toBe(3);
+  });
+
+  test("a video left partway that reports anything keeps its player", () => {
+    const { playback, player, calls } = playing(PLAYLIST, {
+      playlist: ["a", "b"],
+      playlistStart: { index: 1, position: 40 },
+    });
+    playback.ready(player);
+    playback.tick();
+    playback.stateChanged(UNSTARTED, player);
+    playback.tick();
+    playback.tick();
+    expect(calls).toEqual([{ list: "PL1", index: 1, start: 40 }]);
+  });
+
+  test("a playlist keeps the place it had before the skipped video", () => {
+    const { playback, player, calls } = playlistAt(["a", "b", "c"], 0);
+    playback.stateChanged(STATES.PLAYING, player);
+    player.index = 1;
+    playback.stateChanged(UNSTARTED, player);
+    playback.failed();
+    playback.save("now");
+    expect(calls).toEqual(["next"]);
+    player.index = 2;
+    playback.stateChanged(STATES.PLAYING, player);
+    player.time = 300;
+    playback.save("now");
+    expect(calls.slice(1)).toEqual([
+      {
+        id: "PL1",
+        position: 300,
+        ended: false,
+        upload: "now",
+        place: { video: "c", progress: (2 + 0.5) / 3 },
+        duration: 0,
+      },
+    ]);
   });
 });
 
@@ -267,6 +513,21 @@ describe("Playback of a playlist", () => {
       list: "PL1",
     });
     expect(playback.playerVars.autoplay).toBeUndefined();
+    playback.ready(player);
+    expect(calls).toEqual([{ at: 0 }]);
+  });
+
+  test("starts at a video that was left at its start in a way that reports an error", () => {
+    const { playback, player, calls } = playing(PLAYLIST, {
+      playlist: ["a", "b"],
+      playlistStart: { index: 1, position: 0 },
+    });
+    playback.ready(player);
+    expect(calls).toEqual([{ at: 1 }]);
+  });
+
+  test("has the player load its list when it has none yet", () => {
+    const { playback, player, calls } = playing(PLAYLIST);
     playback.ready(player);
     expect(calls).toEqual([{ list: "PL1", index: 0, start: 0 }]);
   });

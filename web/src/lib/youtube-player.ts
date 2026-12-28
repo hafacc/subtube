@@ -18,8 +18,8 @@ export interface YouTubePlayer {
   pauseVideo(): void;
   /** Play the loaded video. */
   playVideo(): void;
-  /** Load and play a list of video ids in order, starting at `index`, `startSeconds` into it. */
-  loadPlaylist(playlist: string[], index?: number, startSeconds?: number): void;
+  /** Load and play a video, `startSeconds` into it. */
+  loadVideoById(options: { videoId: string; startSeconds: number }): void;
   /** Load and play a YouTube playlist, starting at its video at `index`, `startSeconds` into it. */
   loadPlaylist(options: {
     list: string;
@@ -27,6 +27,10 @@ export interface YouTubePlayer {
     index: number;
     startSeconds: number;
   }): void;
+  /** Play the loaded playlist's video at `index`. */
+  playVideoAt(index: number): void;
+  /** Play the playlist's next video. */
+  nextVideo(): void;
   /** How far the playing video has played, in seconds. */
   getCurrentTime(): number;
   /** The playing video's length in seconds; 0 until it is known. */
@@ -43,7 +47,7 @@ export interface YouTubePlayer {
 export interface YouTubeKeyControls
   extends Pick<
     YouTubePlayer,
-    "getCurrentTime" | "getDuration" | "pauseVideo" | "playVideo"
+    "getCurrentTime" | "getDuration" | "nextVideo" | "pauseVideo" | "playVideo"
   > {
   /** The player's state, one of `YT.PlayerState`. */
   getPlayerState(): number;
@@ -65,8 +69,6 @@ export interface YouTubeKeyControls
   setPlaybackRate(rate: number): void;
   /** The rates the playing video can play at. */
   getAvailablePlaybackRates(): number[];
-  /** Play the playlist's next video. */
-  nextVideo(): void;
   /** Play the playlist's previous video. */
   previousVideo(): void;
 }

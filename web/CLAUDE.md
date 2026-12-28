@@ -352,15 +352,33 @@ values, named by the page's `h1`.
     `autoplayAdvances` (not in Watched), `emptiedBySelection` (which empty
     text a page shows).
   - `playback.ts` — `Playback`: one item in one YouTube player, with no DOM:
-    starts a video at `resumeAt` and a playlist at `playlistStart` (the
+    starts a video at `resumeAt` (with `loadVideoById`: `loadPlaylist` with
+    one id reports no error when it can't play) and a playlist at `playlistStart` (the
     player only cues a playlist, so `ready` can read its videos and then
-    load it at one of them), saves its position, and for a playlist the
+    start at one of them: with `playVideoAt`, since `loadPlaylist` hangs
+    with no error when that video can't play, and with `loadPlaylist` only
+    to start partway into a video), saves its position, and for a playlist the
     video playing (every 5 s on the
     device; with an upload on pause, on leaving and, at once, when the tab is
     hidden), marks it at the player's reported end and calls `onended`.
     A video the player reports an error for (`failed`, from the embed's
     `onError`) is over at once, unmarked, so what comes next plays as after
-    any end; a playlist's player skips such a video itself.
+    any end. The embed stops at such a video in a playlist, so `failed`
+    goes on with `nextVideo`, once per video; at the last one the playlist
+    is over, also unmarked.
+    A skipped video is never saved as the playlist's place.
+    A playlist whose first video can't play reports that before any state,
+    names none of its videos and then takes no other of them, so
+    `onremake` has `PlayerFrame` make the player again with the `index`
+    parameter (counted from 1) one further, until a video can play; its
+    place is then looked up as usual. After `itemCount` videos, or 25 that
+    can't play, the playlist is over, unmarked; that is also how one that
+    can't be loaded ends. When `loadPlaylist` has reported nothing for two
+    ticks (5 to 10 s), the player is made again at that same video, once:
+    only a reported error skips a video, so a slow one is never skipped.
+    About one player in a hundred comes without the playlist's videos and
+    reports nothing at all; it is made again in the same way, three times at
+    most.
     Nothing is saved for a live broadcast; a playlist is marked when its
     last video ends, and never by a position. `cover(true)` pauses it and `cover(false)`
     plays again what that paused; `ontoggle` reports a pause or play that

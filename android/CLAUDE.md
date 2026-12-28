@@ -243,9 +243,26 @@ every client shares is in `../shared/`.
     second already saved is not saved again, so a paused player never makes
     its position newer than another device's), marks
     it at the player's reported end and calls `onEnded`, which `failed` (the
-    player can't play the video) calls without marking. Nothing is saved for
-    a live broadcast; a playlist is marked when its last video
-    ends, and `playlistStart` is where it starts.
+    player can't play the video) calls without marking. The embed stops at
+    such a video in a playlist, so there `failed` goes on with `playNext`,
+    once per video; at the last one, or when the player still hasn't said
+    where it is by the next `tick`, the playlist is over, also unmarked. A
+    skipped video is never saved as the playlist's place. Nothing is saved
+    for a live broadcast; a playlist is marked when its last video ends.
+    `playlistReady` starts a playlist through `PlaylistControls`: with
+    `playAt`, since loading hangs with no error when the video it starts at
+    can't play, and with `load` only to start partway into a video or when
+    the player has no list yet. A playlist whose first video can't play
+    reports that before any state, names none of its videos and then takes
+    no other of them, so the player is made again (`remake`) one video
+    further, until one can play; its place is then looked up as usual.
+    After `itemCount` videos, or 25 that can't play, the playlist is over,
+    unmarked; that is also how one that can't be loaded ends. When `load`
+    has reported nothing for two ticks (5 to 10 s), the player is made
+    again at that same video, once: only a reported error skips a video, so
+    a slow one is never skipped. A player that comes without the playlist's
+    videos and reports nothing is made again in the same way, three times
+    at most. Until a new player is ready, what comes in is dropped.
 - `:app` — `cc.hafa.subtube`, minSdk 26, compile/target 37.
   - `SubtubeApp.kt` — the app-wide clients over one `OkHttpClient`, whose
     dispatcher allows 10 requests a host (OkHttp's 5 is under the 6
@@ -538,10 +555,14 @@ every client shares is in `../shared/`.
     The same view takes each next entry by loading a new page. The page
     reports as JSON messages through `SubtubePlayer.postMessage`
     (`PlayerBridge`), each carrying the page's token, a random UUID made per
-    load (`PlayerPage.load`); any other token is dropped. A playlist is
+    load (`PlayerPage.load`); any other token is dropped. A video is loaded
+    with `loadVideoById`: `loadPlaylist` with one id reports no error when
+    it can't play. A playlist is
     only cued: once ready the page reports its videos ("playlist"), and
-    `PlayerPage.playlistReady` answers with the page's
-    `startPlaylist(index, seconds)`; its state and position reports carry
+    `Playback.playlistReady` starts it through `PagePlaylistControls`, whose
+    `remake` puts a new player in the same page (the page's `makePlayer`,
+    with `index` counted from 1, drops what its older players report); its
+    state, position and error reports carry
     the playing video's id, its place in the list and the list's length. Where the WebView
     has message listeners (androidx.webkit's `addWebMessageListener`, asked
     of `WebViewFeature`), only the page's own origin and main frame get the
@@ -556,8 +577,8 @@ every client shares is in `../shared/`.
     or stopped is paused at once, so a page still loading when the app
     leaves cannot play in the background. A video the player reports it
     can't play (the IFrame API's `onError`, an "error" message) is over like
-    one that ended, without being marked (`Playback.failed`); a playlist's
-    player skips such a video itself. It drives one `Playback` per
+    one that ended, without being marked, and a playlist goes on to its next
+    video (`Playback.failed`). It drives one `Playback` per
     entry, saves on leaving, and shows the WebView's full-screen custom view
     over the activity's window, turned to landscape unless the video is a
     Short. When the IFrame API doesn't load, the web view is hidden and the
