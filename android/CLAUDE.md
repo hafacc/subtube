@@ -733,6 +733,11 @@ uploads a draft to roll out by hand. If that fails too, re-run the failed
 job and it uploads the bundle already built. Promote it in the Play Console.
 Both workflows and `build.yml` install Java 25, the version
 `gradle/gradle-daemon-jvm.properties` says the build runs on.
+`gradle.properties` has Gradle try a failed download 8 times, over about 2
+minutes, because Maven Central answers 429 when busy. `build.yml` also runs
+its Android job on main every 3 days, so the Gradle cache that pull requests
+read (only main writes it) never goes unused for the 7 days after which
+GitHub deletes it.
 
 Signing: `storeFile`, `storePassword`, `keyAlias` and `keyPassword` come from
 `android/keystore.properties` (git-ignored) or `-Psubtube.<name>`. Without
