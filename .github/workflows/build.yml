@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # android only, on main: github drops a cache unused for 7 days, and pull
+  # requests can read the gradle cache but not write it
+  schedule:
+    - cron: "37 5 */3 * *" # every 3 days
   workflow_call:
     inputs:
       only:
@@ -18,7 +22,7 @@ on:
 jobs:
   # which of the jobs below run: on a pull request those whose folder it touches
   # (all of them when it touches shared/ or the workflows), the caller's `only`
-  # when called, and otherwise all
+  # when called, android on the schedule, and otherwise all
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -58,6 +62,8 @@ jobs:
               run=$(jq --arg job "$job" 'any(. == $job or . == "all")' <<< "$touched")
             elif [ -n "$only" ]; then
               case " $only " in *" $job "*) run=true ;; *) run=false ;; esac
+            elif [ "$event" = schedule ]; then
+              [ "$job" = android ] && run=true || run=false
             else
               run=true
             fi
