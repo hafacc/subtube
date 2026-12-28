@@ -73,8 +73,18 @@ func pkceChallenge(_ verifier: String) -> String {
   base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
 }
 
+/// Where the refresh token is remembered between launches.
+public protocol RefreshTokenStore: Sendable {
+  /// The stored token, or nil when there is none.
+  func read() -> String?
+  /// Store a token in place of what is there; what is there stays when it throws.
+  func write(_ value: String) throws
+  /// Remove the stored token.
+  func delete()
+}
+
 /// A generic-password item in the Keychain.
-public struct KeychainItem: Sendable {
+public struct KeychainItem: RefreshTokenStore {
   /// The item's service name.
   public var service: String
   /// The item's account name.
@@ -133,24 +143,61 @@ public struct KeychainItem: Sendable {
   }
 }
 
+/// Google's answer to an interactive sign-in, which nothing else uses until
+/// ``GoogleAuth/keep(_:for:)``. As a token source it is good for the few
+/// requests that find out whose it is.
+public struct NewSignIn: AccessTokenSource {
+  let accessToken: String
+  let expiresAt: Date
+  let refreshToken: String
+
+  /// The access token Google just gave.
+  public func validToken() -> String { accessToken }
+
+  /// Always fails: a token this new that is refused won't be helped by another.
+  public func refreshedToken() throws -> String { throw GoogleAPIError.tokenExpired }
+}
+
+/// The tokens of one account. Once another account is signed in, or none,
+/// it throws ``AuthError/signInRequired``.
+public struct AccountTokens: AccessTokenSource {
+  let auth: GoogleAuth
+  let accountId: String
+
+  /// The account's token, good for at least five more minutes.
+  public func validToken() async throws -> String {
+    try await auth.validToken(for: accountId)
+  }
+
+  /// A token minted now for the account.
+  public func refreshedToken() async throws -> String {
+    try await auth.refreshedToken(for: accountId)
+  }
+}
+
 /// Google sign-in for the Apple apps: Authorization Code + PKCE against the iOS
 /// client, no secret. The refresh token lives in the Keychain; access tokens
-/// live only in memory and are re-minted from it silently.
+/// live only in memory and are re-minted from it silently. Its own tokens are
+/// whoever's sign-in is remembered; anything that belongs to an account takes
+/// ``tokens(for:)`` instead.
 public actor GoogleAuth: AccessTokenSource {
   // Renew a little before expiry so in-flight calls never 401.
   private static let refreshMargin: TimeInterval = 5 * 60
 
-  private let keychain: KeychainItem
+  private let keychain: any RefreshTokenStore
   private let session: URLSession
   private var accessToken: String?
   private var expiresAt = Date.distantPast
   private var renewal: Task<String, Error>?
-  /// Goes up at each sign-out, so a renewal that started before one is dropped.
-  private var signOuts = 0
+  /// Whose the remembered sign-in is, once known.
+  private var accountId: String?
+  /// Goes up when the remembered sign-in is replaced or forgotten, so a
+  /// renewal that started before is dropped.
+  private var changes = 0
 
   /// Sign-in kept in `keychain`, talking to Google through `session`.
   public init(
-    keychain: KeychainItem = KeychainItem(service: "cc.hafa.subtube", account: "google-refresh-token"),
+    keychain: any RefreshTokenStore = KeychainItem(service: "cc.hafa.subtube", account: "google-refresh-token"),
     session: URLSession = .shared
   ) {
     self.keychain = keychain
@@ -161,7 +208,7 @@ public actor GoogleAuth: AccessTokenSource {
   public var isSignedIn: Bool { keychain.read() != nil }
 
   /// Start an interactive sign-in; open `url` in a web authentication session
-  /// and hand its callback to ``completeSignIn(callback:request:)``.
+  /// and hand its callback to ``exchange(callback:request:)``.
   public nonisolated func authorizationRequest() -> AuthorizationRequest {
     let verifier = randomToken()
     let state = randomToken(byteCount: 16)
@@ -183,9 +230,9 @@ public actor GoogleAuth: AccessTokenSource {
       state: state)
   }
 
-  /// Exchange the code in Google's redirect for tokens, and remember the
-  /// sign-in.
-  public func completeSignIn(callback: URL, request: AuthorizationRequest) async throws {
+  /// Exchange the code in Google's redirect for tokens. The remembered
+  /// sign-in stays as it is until ``keep(_:for:)``.
+  public func exchange(callback: URL, request: AuthorizationRequest) async throws -> NewSignIn {
     let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
     func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
     if let error = value("error") {
@@ -207,14 +254,38 @@ public actor GoogleAuth: AccessTokenSource {
     guard let refreshToken = response.refreshToken else {
       throw AuthError.noRefreshToken
     }
-    try keychain.write(refreshToken)
-    apply(response)
+    return NewSignIn(
+      accessToken: response.accessToken, expiresAt: response.expiresAt, refreshToken: refreshToken)
+  }
+
+  /// Remember a sign-in as `accountId`'s, in place of the one before; that
+  /// one stays when the Keychain refuses.
+  public func keep(_ signIn: NewSignIn, for accountId: String) throws {
+    try keychain.write(signIn.refreshToken)
+    self.accountId = accountId
+    accessToken = signIn.accessToken
+    expiresAt = signIn.expiresAt
+    changes += 1
+    renewal = nil
+  }
+
+  /// Say whose the sign-in remembered from an earlier launch is.
+  public func resume(as accountId: String) {
+    self.accountId = accountId
+  }
+
+  /// The tokens of one account, for everything that reads or writes as it.
+  public nonisolated func tokens(for accountId: String) -> AccountTokens {
+    AccountTokens(auth: self, accountId: accountId)
   }
 
   private struct TokenResponse: Decodable {
     var accessToken: String
     var expiresIn: Double
     var refreshToken: String?
+
+    /// When the access token ends, counted from now.
+    var expiresAt: Date { Date().addingTimeInterval(expiresIn) }
 
     enum CodingKeys: String, CodingKey {
       case accessToken = "access_token"
@@ -230,7 +301,6 @@ public actor GoogleAuth: AccessTokenSource {
     let text = String(decoding: body, as: UTF8.self)
     if status == 400 && text.contains("invalid_grant") {
       // revoked or expired: only a new sign-in helps
-      keychain.delete()
       throw AuthError.signInRequired
     }
     guard (200..<300).contains(status) else {
@@ -240,11 +310,6 @@ public actor GoogleAuth: AccessTokenSource {
       throw GoogleAPIError.http(status: status, body: text)
     }
     return try JSONDecoder().decode(TokenResponse.self, from: body)
-  }
-
-  private func apply(_ response: TokenResponse) {
-    accessToken = response.accessToken
-    expiresAt = Date().addingTimeInterval(response.expiresIn)
   }
 
   /// A token good for at least five more minutes, renewed without UI when needed.
@@ -272,21 +337,54 @@ public actor GoogleAuth: AccessTokenSource {
     }
   }
 
+  fileprivate func validToken(for accountId: String) async throws -> String {
+    guard accountId == self.accountId else { throw AuthError.signInRequired }
+    return try await validToken()
+  }
+
+  fileprivate func refreshedToken(for accountId: String) async throws -> String {
+    guard accountId == self.accountId else { throw AuthError.signInRequired }
+    return try await refreshedToken()
+  }
+
   private func renew() async throws -> String {
     guard let refreshToken = keychain.read() else {
       throw AuthError.signInRequired
     }
-    let startedAfter = signOuts
-    let response = try await tokenRequest([
-      "client_id": GoogleClient.iOSClientID,
-      "grant_type": "refresh_token",
-      "refresh_token": refreshToken,
-    ])
-    guard signOuts == startedAfter else {
+    let startedAfter = changes
+    let startedFor = accountId
+    let response: TokenResponse
+    do {
+      response = try await tokenRequest([
+        "client_id": GoogleClient.iOSClientID,
+        "grant_type": "refresh_token",
+        "refresh_token": refreshToken,
+      ])
+    } catch {
+      if changes != startedAfter {
+        return try replacedToken(for: startedFor)
+      } else if case AuthError.signInRequired = error {
+        keychain.delete()
+      }
+      throw error
+    }
+    if changes != startedAfter {
+      return try replacedToken(for: startedFor)
+    } else {
+      accessToken = response.accessToken
+      expiresAt = response.expiresAt
+      return response.accessToken
+    }
+  }
+
+  /// What a renewal overtaken by a new sign-in answers: that sign-in's
+  /// token when it is the same account's.
+  private func replacedToken(for startedFor: String?) throws -> String {
+    if let accessToken, let startedFor, startedFor == accountId {
+      return accessToken
+    } else {
       throw AuthError.signInRequired
     }
-    apply(response)
-    return response.accessToken
   }
 
   /// Forget the sign-in on this device. With `revoke` Google's grant is
@@ -297,7 +395,8 @@ public actor GoogleAuth: AccessTokenSource {
     keychain.delete()
     accessToken = nil
     expiresAt = .distantPast
-    signOuts += 1
+    accountId = nil
+    changes += 1
     renewal = nil
     if revoke, let refreshToken {
       // an unrevoked grant still can't be used here without the deleted refresh token

@@ -9,12 +9,23 @@ const messages: {
   loginHint?: string;
 }[] = [];
 let signedInAs = "A";
-let tokenAnswer: (message: { interactive?: boolean }) => unknown = () => ({
+let tokenAnswer: (message: {
+  interactive?: boolean;
+  fresh?: boolean;
+}) => unknown = () => ({
   accessToken: `token-${signedInAs}`,
   expiresIn: 3600,
 });
 let extensionAnswers = true;
-let driveFiles: { id: string; name: string; modifiedTime: string }[] = [];
+/** The Drive folder of each fake account; one not named has an empty folder. */
+const driveFiles = new Map<
+  string,
+  { id: string; name: string; modifiedTime: string }[]
+>();
+/** Every request about files in Drive, by the account whose token it carried. */
+let fileRequests: { who: string; method: string }[] = [];
+/** Answers for Drive's `about` in place of the account's own, by account. */
+const aboutAnswers = new Map<string, () => Promise<Response>>();
 let channelsStatus = 200;
 let channelLookups = 0;
 
@@ -50,14 +61,14 @@ afterAll(() => {
   runtime: {
     sendMessage(
       _extensionId: string,
-      message: { type: string; interactive?: boolean },
+      message: { type: string; interactive?: boolean; fresh?: boolean },
       callback: (response: unknown) => void,
     ) {
       messages.push(message);
       if (!extensionAnswers && message.type !== "ping") {
         callback(undefined);
       } else if (message.type === "token") {
-        callback(tokenAnswer(message));
+        void Promise.resolve(tokenAnswer(message)).then(callback);
       } else {
         callback(message.type === "ping" ? { version: "1" } : { ok: true });
       }
@@ -78,22 +89,36 @@ globalThis.fetch = (async (
       { status: channelsStatus },
     );
   } else if (url.pathname.endsWith("/drive/v3/about")) {
-    return Response.json({
-      user: {
-        displayName: who,
-        emailAddress: `${who}@example.com`,
-        permissionId: `g${who}`,
-      },
-    });
+    const answer = aboutAnswers.get(who);
+    return answer
+      ? answer()
+      : Response.json({
+          user: {
+            displayName: who,
+            emailAddress: `${who}@example.com`,
+            permissionId: `g${who}`,
+          },
+        });
   } else {
-    return Response.json({ files: driveFiles });
+    const method = init?.method ?? "GET";
+    fileRequests.push({ who, method });
+    const files = driveFiles.get(who) ?? [];
+    const fileId = url.pathname.split("/files/")[1];
+    if (fileId !== undefined && !files.some(({ id }) => id === fileId)) {
+      return new Response("", { status: 404 });
+    } else if (method !== "GET") {
+      return Response.json(files[0] ?? { id: `file-${who}` });
+    } else if (url.searchParams.get("alt") === "media") {
+      return Response.json({ version: 1, channels: {}, watched: {} });
+    } else {
+      return Response.json({ files });
+    }
   }
 }) as typeof fetch;
 
 const { Session, setupDoneFor } = await import("./session.svelte");
-const { expectAccount, forgetToken, getValidToken, withToken } = await import(
-  "./auth"
-);
+const { expectAccount, forgetToken, getValidToken, hasToken, withToken } =
+  await import("./auth");
 const { TokenExpiredError } = await import("./youtube");
 const { recheckPlatform } = await import("./platform");
 // an earlier test file may have looked for the extension before it was faked
@@ -104,7 +129,9 @@ beforeEach(() => {
   messages.length = 0;
   signedInAs = "A";
   extensionAnswers = true;
-  driveFiles = [];
+  driveFiles.clear();
+  fileRequests = [];
+  aboutAnswers.clear();
   channelsStatus = 200;
   channelLookups = 0;
   tokenAnswer = () => ({ accessToken: `token-${signedInAs}`, expiresIn: 3600 });
@@ -322,6 +349,201 @@ describe("Session", () => {
     forgetToken();
     signedInAs = "B";
     await expect(getValidToken()).rejects.toThrow("Sign in again to continue.");
+    session.store?.close();
+  });
+});
+
+/** A promise and what settles it. */
+function held<Value>(): {
+  promise: Promise<Value>;
+  resolve: (value: Value) => void;
+} {
+  let resolve: (value: Value) => void = () => undefined;
+  const promise = new Promise<Value>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** A session with account A set up, its file in its Drive folder and one mark not sent yet. */
+async function sessionWithUnsentMark() {
+  kept.set("subtube.device", "this-device");
+  driveFiles.set("A", [
+    {
+      id: "file-A",
+      name: "device-this-device.json",
+      modifiedTime: "2026-01-01T00:00:00Z",
+    },
+  ]);
+  const session = new Session();
+  await session.signIn();
+  session.finishSetup();
+  const store = session.store;
+  if (!store) {
+    throw new Error("no store after signing in");
+  }
+  await store.load();
+  store.setWatched("unsent", true);
+  fileRequests = [];
+  messages.length = 0;
+  return { session, store };
+}
+
+/** The ids account A has marked in local storage. */
+function keptMarks(): string[] {
+  return Object.keys(JSON.parse(kept.get("subtube.sync.gA") ?? "{}").watched);
+}
+
+describe("signing in as another account", () => {
+  test("one whose account can't be told leaves the account, its edits and its token alone", async () => {
+    const { session, store } = await sessionWithUnsentMark();
+    signedInAs = "B";
+    aboutAnswers.set("B", async () => new Response("", { status: 503 }));
+    expect(await session.signIn()).toBe(false);
+    expect(session.error).toBe(
+      "Couldn't reach Google. Check your connection and try again.",
+    );
+    // what a refresh or a return to the tab does next; the outcome is read from what is left
+    await session.store?.load().catch(() => undefined);
+    await session.store?.save().catch(() => undefined);
+
+    expect(keptMarks()).toEqual(["unsent"]);
+    expect(kept.get("subtube.uploaded.gA")).toBe("file-A");
+    expect(session.setupDone).toBe(true);
+    expect(session.account?.id).toBe("gA");
+    expect(session.store).toBe(store);
+    expect(session.ready).toBe(true);
+    expect(await getValidToken()).toBe("token-A");
+    expect(fileRequests.filter(({ who }) => who !== "A")).toEqual([]);
+    expect(fileRequests).toContainEqual({ who: "A", method: "PATCH" });
+    // the extension must not hand B's token out later, nor revoke it for A
+    expect(messages.at(-1)?.type).toBe("signOut");
+    session.store?.close();
+  });
+
+  test("the account goes on with its own token until the new one's is known", async () => {
+    const { session, store } = await sessionWithUnsentMark();
+    signedInAs = "B";
+    const asked = held<void>();
+    const answer = held<Response>();
+    aboutAnswers.set("B", () => {
+      asked.resolve();
+      return answer.promise;
+    });
+    const signingIn = session.signIn();
+    await asked.promise;
+    expect(await getValidToken()).toBe("token-A");
+    await store.save();
+    expect(fileRequests).toEqual([{ who: "A", method: "PATCH" }]);
+    answer.resolve(new Response("", { status: 503 }));
+    expect(await signingIn).toBe(false);
+    session.store?.close();
+  });
+
+  test("one that works swaps the account, its store and its token, and keeps the unsent edits", async () => {
+    const { session, store } = await sessionWithUnsentMark();
+    signedInAs = "B";
+    expect(await session.signIn()).toBe(true);
+    expect(session.account?.id).toBe("gB");
+    expect(session.setupDone).toBe(false);
+    expect(session.store).not.toBe(store);
+    expect(await getValidToken()).toBe("token-B");
+
+    await expect(store.load()).rejects.toThrow("Sign in again to continue.");
+    await store.save();
+    expect(fileRequests).toEqual([]);
+    expect(keptMarks()).toEqual(["unsent"]);
+    expect(setupDoneFor("gA")).toBe(true);
+    await session.store?.load();
+    expect(fileRequests).toEqual([{ who: "B", method: "GET" }]);
+    session.store?.close();
+  });
+
+  test("a renewal still running for the last account doesn't replace the new one's token", async () => {
+    const { session } = await sessionWithUnsentMark();
+    forgetToken();
+    const renewed = held<unknown>();
+    tokenAnswer = (message) =>
+      message.interactive
+        ? { accessToken: "token-B", expiresIn: 3600 }
+        : renewed.promise;
+    const restoring = session.restore();
+    expect(await session.signIn()).toBe(true);
+    renewed.resolve({ accessToken: "token-A", expiresIn: 3600 });
+    await restoring;
+    expect(await getValidToken()).toBe("token-B");
+    expect(session.account?.id).toBe("gB");
+    expect(session.ready).toBe(true);
+    session.store?.close();
+  });
+
+  test("a request refused after the switch is not run again with the new account's token", async () => {
+    const { session } = await sessionWithUnsentMark();
+    const refusal = held<void>();
+    const used: string[] = [];
+    const request = withToken(async (token) => {
+      used.push(token);
+      await refusal.promise;
+      throw new TokenExpiredError();
+    });
+    signedInAs = "B";
+    await session.signIn();
+    refusal.resolve();
+    await expect(request).rejects.toBeInstanceOf(TokenExpiredError);
+    expect(used).toEqual(["token-A"]);
+    session.store?.close();
+  });
+
+  test("a token the extension kept for another account is asked for again", async () => {
+    const { session } = await sessionWithUnsentMark();
+    forgetToken();
+    tokenAnswer = (message) => ({
+      accessToken: message.fresh ? "token-A" : "token-B",
+      expiresIn: 3600,
+    });
+    expect(await getValidToken()).toBe("token-A");
+    session.store?.close();
+  });
+
+  test("closing Google's window never takes up another account's token", async () => {
+    const { session } = await sessionWithUnsentMark();
+    tokenAnswer = (message) =>
+      message.interactive
+        ? { error: "The user did not approve access.", cancelled: true }
+        : { accessToken: "token-B", expiresIn: 3600 };
+    expect(await session.signIn()).toBe(false);
+    expect(await getValidToken()).toBe("token-A");
+    expect(session.ready).toBe(true);
+    session.store?.close();
+  });
+});
+
+describe("signing in", () => {
+  test("a first sign-in whose account can't be told leaves no one signed in", async () => {
+    const session = new Session();
+    aboutAnswers.set("A", async () => new Response("", { status: 503 }));
+    expect(await session.signIn()).toBe(false);
+    expect(session.account).toBeNull();
+    expect(session.store).toBeNull();
+    expect(session.ready).toBe(false);
+    expect(hasToken()).toBe(false);
+    aboutAnswers.clear();
+    expect(await session.signIn()).toBe(true);
+    expect(session.error).toBeNull();
+    session.store?.close();
+  });
+
+  test("the same account again keeps its store and takes the new token", async () => {
+    const { session, store } = await sessionWithUnsentMark();
+    session.tokenLost();
+    forgetToken();
+    expect(await session.signIn()).toBe(true);
+    expect(session.store).toBe(store);
+    expect(session.ready).toBe(true);
+    expect(session.expired).toBe(false);
+    expect(session.setupDone).toBe(true);
+    await store.save();
+    expect(fileRequests).toEqual([{ who: "A", method: "PATCH" }]);
     session.store?.close();
   });
 });

@@ -18,6 +18,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cc.hafa.subtube.R
 import cc.hafa.subtube.auth.AuthorizeOutcome
+import cc.hafa.subtube.auth.MintedToken
 import cc.hafa.subtube.core.Account
 import cc.hafa.subtube.core.ChannelFilter
 import cc.hafa.subtube.core.ChipTitle
@@ -91,6 +92,7 @@ import cc.hafa.subtube.core.compileFilter
 import cc.hafa.subtube.core.emptiedBySelection
 import cc.hafa.subtube.core.entryWatched
 import cc.hafa.subtube.core.isAlreadySetUp
+import cc.hafa.subtube.core.isChannelId
 import cc.hafa.subtube.core.isWatchedEntry
 import cc.hafa.subtube.core.heldOrder
 import cc.hafa.subtube.core.keptAfterLoad
@@ -625,6 +627,7 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
             // its screen shows at once; its store opens when Drive has said who the account is
             showKept(old)
             session = Session.SignedIn(old)
+            app.auth.expect(old.id)
             loading = backStack.lastOrNull() == Screen.Feed
             viewModelScope.launch {
                 val refiled = refiled(old)
@@ -763,11 +766,12 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun startSession(account: Account) {
+        app.auth.expect(account.id)
         val syncStore = SyncStore(
             accountId = account.id,
             deviceId = app.prefs.deviceId,
-            getToken = { app.auth.silentToken() ?: throw SignInNeededException() },
-            replaceToken = { refused -> app.auth.replaceRejected(refused) ?: throw TokenExpiredException() },
+            getToken = { app.auth.silentToken(account.id) ?: throw SignInNeededException() },
+            replaceToken = { refused -> app.auth.replaceRejected(refused, account.id) ?: throw TokenExpiredException() },
             drive = app.drive,
             storage = FileSyncStorage(app),
             scope = app.backgroundScope,
@@ -810,6 +814,7 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
     /** Forget the account and show first run from its start; whether it finished first run here is remembered for its next sign-in. */
     private fun forgetAccount() {
         app.prefs.account = null
+        app.auth.expect(null)
         sessionEpoch += 1
         syncWatcher?.cancel()
         store = null
@@ -852,13 +857,14 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Run [block] with a token, minting a fresh one once if Google rejects it. */
+    /** Run [block] with a token of the account signed in, minting a fresh one once if Google rejects it. */
     private suspend fun <Result> withToken(block: suspend (String) -> Result): Result {
-        val token = app.auth.silentToken() ?: throw SignInNeededException()
+        val accountId = (session as? Session.SignedIn)?.account?.id ?: throw SignInNeededException()
+        val token = app.auth.silentToken(accountId) ?: throw SignInNeededException()
         return try {
             block(token)
         } catch (_: TokenExpiredException) {
-            block(app.auth.replaceRejected(token) ?: throw TokenExpiredException())
+            block(app.auth.replaceRejected(token, accountId) ?: throw TokenExpiredException())
         }
     }
 
@@ -994,7 +1000,8 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * Start interactive sign-in, or reconnect after the token was lost. From
-     * signed out, Google is asked to let the user pick the account.
+     * signed out, Google is asked to let the user pick the account, and so it
+     * is when a reconnect is answered for another account than the one signed in.
      */
     fun signIn() {
         if (signingIn || demo) {
@@ -1004,10 +1011,9 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
         signInError = null
         viewModelScope.launch {
             try {
-                when (val outcome = app.auth.authorize(chooseAccount = session is Session.SignedOut)) {
-                    is AuthorizeOutcome.Granted -> finishSignIn(outcome.accessToken)
-                    is AuthorizeOutcome.NeedsConsent -> consentChannel.send(outcome.pendingIntent)
-                }
+                // an account an earlier version kept has no Google id to compare an answer with
+                val reconnecting = (session as? Session.SignedIn)?.account?.takeUnless { account -> isChannelId(account.id) }
+                requestAccess(chooseAccount = reconnecting == null, expectedId = reconnecting?.id)
             } catch (caught: CancellationException) {
                 throw caught
             } catch (caught: Exception) {
@@ -1015,6 +1021,24 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     }
+
+    private suspend fun requestAccess(chooseAccount: Boolean, expectedId: String?) {
+        when (val outcome = app.auth.authorize(chooseAccount)) {
+            is AuthorizeOutcome.NeedsConsent -> consentChannel.send(outcome.pendingIntent)
+            is AuthorizeOutcome.Granted -> {
+                val account = accountOf(outcome.token)
+                if (expectedId == null || account.id == expectedId) {
+                    finishSignIn(outcome.token, account)
+                } else {
+                    // Google answered without asking, for an account nobody picked
+                    requestAccess(chooseAccount = true, expectedId = null)
+                }
+            }
+        }
+    }
+
+    private suspend fun accountOf(token: MintedToken): Account =
+        app.drive.about(token.accessToken).toAccount() ?: throw IOException("Drive gave no id for the account")
 
     /** The consent screen closed; [data] is null when it was dismissed. */
     fun onConsentResult(approved: Boolean, data: Intent?) {
@@ -1024,7 +1048,8 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             try {
-                finishSignIn(app.auth.completeConsent(data))
+                val token = app.auth.completeConsent(data)
+                finishSignIn(token, accountOf(token))
             } catch (caught: CancellationException) {
                 throw caught
             } catch (caught: Exception) {
@@ -1033,12 +1058,13 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun finishSignIn(token: String) {
-        val account = app.drive.about(token).toAccount() ?: throw IOException("Drive gave no id for the account")
-        adoptOldEntries(token, account.id)
+    private suspend fun finishSignIn(token: MintedToken, account: Account) {
+        adoptOldEntries(token.accessToken, account.id)
+        app.auth.use(token, account.id)
         val current = session
         if (current !is Session.SignedIn || current.account.id != account.id) {
             clearFeed()
+            user = null
             startSession(account)
         }
         app.prefs.account = account
@@ -1069,6 +1095,9 @@ class SubtubeViewModel(application: Application) : AndroidViewModel(application)
             signInError = message
             if (Screen.SetUp !in backStack) {
                 error = message
+            } else if (setUpError != null) {
+                // the channel step's own "Sign in" was pressed
+                setUpError = message
             }
         }
     }

@@ -4,6 +4,7 @@ import {
   SETUP_DONE_PREFIX,
 } from "./account-entries";
 import {
+  discardSignIn,
   expectAccount,
   forgetToken,
   getValidToken,
@@ -12,6 +13,7 @@ import {
   signIn,
   signOut,
   silentRefresh,
+  useToken,
 } from "./auth";
 import { type DriveUser, fetchDriveUser } from "./drive";
 import {
@@ -132,8 +134,6 @@ export class Session {
   setupDone = $state(false);
   /** the account's synced filters and watched marks */
   store: SyncStore | null = $state.raw(null);
-  // an interactive sign-in holds a token whose account isn't known yet: no store may use it
-  private switching = false;
 
   constructor() {
     dropOldFeedCache();
@@ -160,8 +160,7 @@ export class Session {
   }
 
   private openStore(accountId: string): SyncStore {
-    const usable = (): boolean =>
-      !this.switching && this.account?.id === accountId;
+    const usable = (): boolean => this.account?.id === accountId;
     return new SyncStore(
       accountId,
       () =>
@@ -177,6 +176,7 @@ export class Session {
   /** Have silent renewals refuse a token that is another Google account's. */
   private expect(account: Account): void {
     expectAccount({
+      id: account.id,
       ...(account.email ? { loginHint: account.email } : {}),
       owns: (token) => this.owns(account, token),
     });
@@ -264,21 +264,36 @@ export class Session {
       await silentRefresh();
       this.ready = true;
     } catch {
-      this.ready = false;
+      // a sign-in may have finished meanwhile
+      this.ready = hasToken();
     } finally {
       this.checking = false;
     }
   }
 
-  /** Interactive sign-in; it can pick a different Google account, which swaps everything. */
+  /** Whose token a sign-in gave; when that can't be told, the extension forgets the token too. */
+  private async identify(token: string): Promise<Account> {
+    try {
+      return accountOf(await fetchDriveUser(token));
+    } catch (caught) {
+      await discardSignIn().catch(() => undefined);
+      throw caught;
+    }
+  }
+
+  /**
+   * Interactive sign-in; it can pick a different Google account, which swaps
+   * everything. The account signed in keeps its own token until the new one's
+   * account is known, and a sign-in that fails before then changes nothing.
+   */
   async signIn(): Promise<boolean> {
     this.connecting = true;
     this.error = null;
-    this.switching = true;
     try {
       const token = await signIn();
-      const account = accountOf(await fetchDriveUser(token));
-      await this.adoptOldEntries(token, account.id);
+      const account = await this.identify(token.accessToken);
+      await this.adoptOldEntries(token.accessToken, account.id);
+      // nothing may wait from here on: the account, its store and its token change together
       if (account.id !== this.account?.id) {
         // its unsent edits stay in local storage for that account's next sign-in
         this.store?.close();
@@ -286,6 +301,7 @@ export class Session {
         this.setupDone = setupDoneFor(account.id);
       }
       this.keep(account);
+      useToken(token);
       this.ready = true;
       this.expired = false;
       return true;
@@ -299,7 +315,6 @@ export class Session {
         return false;
       }
     } finally {
-      this.switching = false;
       this.connecting = false;
     }
   }

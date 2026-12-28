@@ -24,7 +24,7 @@ private enum LoadDepth: Comparable {
 final class FeedModel {
 
   let account: Account
-  private let auth: GoogleAuth
+  private let tokens: AccountTokens
   private let store: SyncStore
   private let probe = ShortsProbe()
   /// Everything asked of the store about watched entries and settings, in
@@ -189,9 +189,10 @@ final class FeedModel {
 
   init(account: Account, auth: GoogleAuth) {
     self.account = account
-    self.auth = auth
+    let tokens = auth.tokens(for: account.id)
+    self.tokens = tokens
     let store = SyncStore(
-      accountId: account.id, tokens: auth, directory: Self.storeDirectory, deviceId: deviceId())
+      accountId: account.id, tokens: tokens, directory: Self.storeDirectory, deviceId: deviceId())
     self.store = store
     let (calls, continuation) = AsyncStream.makeStream(
       of: (@Sendable (SyncStore) async -> Void).self)
@@ -508,6 +509,13 @@ final class FeedModel {
     Task { await load(items: items) }
   }
 
+  /// Say why signing in again failed, beside the button that asks for it.
+  func reconnectFailed(_ message: String) {
+    if needsReconnect {
+      error = message
+    }
+  }
+
   /// Put what `entries` holds for one item into `watched` and `bars`; says
   /// whether it is watched.
   @discardableResult
@@ -647,7 +655,7 @@ final class FeedModel {
     }
     do {
       let result = try await loadFeed(
-        tokens: auth, store: store, probe: probe.function, sink: sink, items: wantsItems,
+        tokens: tokens, store: store, probe: probe.function, sink: sink, items: wantsItems,
         prefetched: prefetched, known: wantsItems ? heldDetails() : [:])
       let fresh = result.fetched.values.flatMap(\.items)
       appLog.notice(
@@ -764,9 +772,9 @@ final class FeedModel {
   /// Run `work` with a valid token, renewing it once if Google refuses it.
   private func withToken<Result>(_ work: (String) async throws -> Result) async throws -> Result {
     do {
-      return try await work(try await auth.validToken())
+      return try await work(try await tokens.validToken())
     } catch GoogleAPIError.tokenExpired {
-      return try await work(try await auth.refreshedToken())
+      return try await work(try await tokens.refreshedToken())
     }
   }
 

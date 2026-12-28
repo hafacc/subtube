@@ -91,9 +91,18 @@ final class AppModel {
           markOnboarded(account.id)
         }
         UserDefaults.standard.set(true, forKey: Self.perAccountKey)
-        try await open(account)
+        await auth.resume(as: account.id)
+        var isSetUp = UserDefaults.standard.bool(forKey: onboardedKey(account.id))
+        if !isSetUp {
+          isSetUp = try await isSetUpElsewhere(
+            tokens: auth.tokens(for: account.id), deviceId: deviceId())
+        }
+        open(account, isSetUp: isSetUp)
       } else {
-        try await openAccount()
+        let identified = try await identifyAccount(
+          tokens: auth, directory: FeedModel.storeDirectory, deviceId: deviceId())
+        await auth.resume(as: identified.account.id)
+        open(identified)
       }
     } catch {
       self.error = Strings.message(for: error, signedOut: Strings.signInAgain)
@@ -111,16 +120,16 @@ final class AppModel {
     do {
       let request = auth.authorizationRequest()
       let callback = try await authenticate(request.url, request.callbackScheme)
-      try await auth.completeSignIn(callback: callback, request: request)
-      do {
-        try await openAccount()
-      } catch {
-        // a sign-in the app can't use isn't kept
-        if feed == nil {
-          await auth.signOut(revoke: false)
-        }
-        throw error
+      let newSignIn = try await auth.exchange(callback: callback, request: request)
+      // everything that can fail is asked first: until then whoever is signed in stays so
+      let identified = try await identifyAccount(
+        tokens: newSignIn, directory: FeedModel.storeDirectory, deviceId: deviceId())
+      if let feed, feed.account.id != identified.account.id {
+        // upload the leaving account's edits while its tokens still work
+        await feed.leftForeground()
       }
+      try await keep(newSignIn, for: identified.account)
+      open(identified)
       return true
     } catch ASWebAuthenticationSessionError.canceledLogin {
       // closing Google's page is not an error
@@ -128,6 +137,9 @@ final class AppModel {
     } catch {
       appLog.error("sign-in failed: \(String(describing: error), privacy: .public)")
       self.error = Strings.message(for: error, signedOut: Strings.signInAgain)
+      if let message = self.error {
+        feed?.reconnectFailed(message)
+      }
       return false
     }
   }
@@ -139,7 +151,7 @@ final class AppModel {
     if let account = try? JSONDecoder().decode(Account.self, from: saved) {
       return account
     } else if let old = try? JSONDecoder().decode(ChannelSummary.self, from: saved) {
-      if let user = try? await driveUser(), let account = Account(user) {
+      if let account = try? await driveAccount(tokens: auth) {
         moveAccountEntries(from: old.channelId, to: account.id, directory: FeedModel.storeDirectory)
         keep(account)
         return account
@@ -156,50 +168,42 @@ final class AppModel {
     UserDefaults.standard.set(try? JSONEncoder().encode(account), forKey: Self.accountKey)
   }
 
-  private func driveUser() async throws -> DriveUser {
-    do {
-      return try await DriveClient(accessToken: await auth.validToken()).about()
-    } catch GoogleAPIError.tokenExpired {
-      return try await DriveClient(accessToken: await auth.refreshedToken()).about()
-    }
-  }
-
-  private func openAccount() async throws {
-    guard let account = Account(try await driveUser()) else {
-      throw GoogleAPIError.http(status: 200, body: "Drive gave no id for the account")
-    }
-    await adoptOldEntries(account.id)
-    keep(account)
-    try await open(account)
-  }
-
-  /// Entries an earlier version filed under a YouTube channel id become the
-  /// account's when that channel is its own. Asked only while such entries
-  /// are left, and a sign-in goes on whatever the answer.
-  private func adoptOldEntries(_ accountId: String) async {
-    let oldIds = oldAccountIds(directory: FeedModel.storeDirectory)
-    guard !oldIds.isEmpty else { return }
-    let channelId = try? await YouTubeClient(accessToken: await auth.validToken()).ownChannelId()
-    if let channelId, oldIds.contains(channelId) {
-      moveAccountEntries(from: channelId, to: accountId, directory: FeedModel.storeDirectory)
-    }
-  }
-
-  /// Show an account's feed, or setup when it hasn't finished that here and
-  /// no other device has.
-  private func open(_ account: Account) async throws {
+  /// Remember a sign-in in place of the one before, and forget that one's
+  /// account; `open` keeps the new one.
+  private func keep(_ newSignIn: NewSignIn, for account: Account) async throws {
     let defaults = UserDefaults.standard
-    var done = defaults.bool(forKey: onboardedKey(account.id))
-    if !done {
-      done = try await isSetUpElsewhere()
-      if done {
-        markOnboarded(account.id)
-      }
+    let before = defaults.data(forKey: Self.accountKey)
+    // if the app ends halfway, the next start finds no account and asks Drive whose tokens these are
+    defaults.removeObject(forKey: Self.accountKey)
+    do {
+      try await auth.keep(newSignIn, for: account.id)
+    } catch {
+      defaults.set(before, forKey: Self.accountKey)
+      throw error
     }
-    onboarded = done
+  }
+
+  /// Open an account whose sign-in is remembered, filing what an earlier
+  /// version kept for it under its id.
+  private func open(_ identified: IdentifiedAccount) {
+    let account = identified.account
+    if let oldId = identified.oldId {
+      moveAccountEntries(from: oldId, to: account.id, directory: FeedModel.storeDirectory)
+    }
+    keep(account)
+    open(account, isSetUp: identified.isSetUp)
+  }
+
+  /// Show an account's feed, or setup when that isn't finished.
+  private func open(_ account: Account, isSetUp: Bool) {
+    if isSetUp {
+      markOnboarded(account.id)
+    }
+    onboarded = isSetUp
     if let feed, feed.account.id == account.id {
-      feed.reconnected(items: done)
+      feed.reconnected(items: isSetUp)
     } else {
+      feed?.player = nil
       phase = .signedIn(makeFeed(account))
     }
   }
@@ -223,7 +227,8 @@ final class AppModel {
     deleted.player = nil
     Task {
       // a failed check leaves setup showing, which asks again at sign-in
-      let elsewhere = (try? await isSetUpElsewhere()) ?? false
+      let tokens = auth.tokens(for: account.id)
+      let elsewhere = (try? await isSetUpElsewhere(tokens: tokens, deviceId: deviceId())) ?? false
       if feed === deleted, !deletingProfile {
         if elsewhere {
           setOnboarded(true, account.id)
@@ -262,18 +267,6 @@ final class AppModel {
     } else {
       UserDefaults.standard.removeObject(forKey: onboardedKey(accountId))
     }
-  }
-
-  /// Whether the account's Drive app folder holds another device's file;
-  /// this device's own, written by a setup not finished here, doesn't count.
-  private func isSetUpElsewhere() async throws -> Bool {
-    let files: [DriveFile]
-    do {
-      files = try await DriveClient(accessToken: await auth.validToken()).listAppFiles()
-    } catch GoogleAPIError.tokenExpired {
-      files = try await DriveClient(accessToken: await auth.refreshedToken()).listAppFiles()
-    }
-    return setUpElsewhere(files.map(\.name), ownName: "device-\(deviceId()).json")
   }
 
   func finishOnboarding() {

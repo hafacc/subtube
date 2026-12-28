@@ -524,8 +524,16 @@ values, named by the page's `h1`.
     sign-in) and the token is checked to be that account's before it is
     used (`expectAccount`; `Session.owns` asks Drive's `about` for its
     `permissionId`), so with two Google accounts in the browser the app
-    never works with the other one's token. `signOut` only forgets the
-    token; `revokeAccess` also withdraws the grant.
+    never works with the other one's token. The extension keeps one token
+    for the browser, so a kept one that is another account's is asked for
+    again as `fresh`. An interactive sign-in's token (`signIn`) is used by
+    nothing until Drive has said whose it is: `Session.signIn` then changes
+    the account, its store and the token (`useToken`) with no await between,
+    and one that fails before that leaves the account and its token as they
+    were and has the extension forget the new token (`discardSignIn`). A
+    change of account forgets the last one's token and drops a renewal or a
+    retry still running for it. `signOut` only forgets the token;
+    `revokeAccess` also withdraws the grant.
   - `session.svelte.ts` also follows other tabs: the `storage` event for
     `subtube.account` signs this tab in, out or over to the other account.
   - `config.ts` — the extension's id and store links (TODO constants).

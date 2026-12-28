@@ -658,11 +658,25 @@ every client shares is in `../shared/`.
     icon to a circle, and centering the logo's box instead leaves it looking
     low. It sits inside the 66dp safe circle. `ui/SubtubeIcons.kt` — the
     mockups' stroke icons as `ImageVector`s.
-  - `auth/GoogleAuth.kt` — Play services `AuthorizationClient`; expiry from
+  - `auth/GoogleAuth.kt` — tokens, over `auth/PlayAuthorization.kt` (the Play
+    services `AuthorizationClient` calls, behind an interface); expiry from
     tokeninfo (the token goes in the request's body, not its address).
-    `authorize(chooseAccount)` asks for the account chooser on a sign-in from
-    signed out; `signOut` only clears the token on this device and throws
+    Play services doesn't say whose token it gives, so none is shared before
+    its account is known. `authorize(chooseAccount)` (the account chooser on
+    a sign-in from signed out) and `completeConsent` only hand the token
+    over; the view model asks Drive's `about` whose it is and then calls
+    `use`, so a sign-in that fails leaves the account signed in as it was. A
+    reconnect that Play services answers for another account without asking
+    goes on to the chooser. `silentToken(accountId)` gives a token only for
+    the account signed in (`expect`), so a store left over from another
+    account gets none, and asks once per minted token whether it is the
+    account's (`SubtubeApp.isTokenOf`: `about`, or for an account an earlier
+    version kept, its own YouTube channel): another account's counts as
+    needing sign-in, and a question that fails throws, the token unused.
+    `signOut` only clears the token on this device and throws
     when Play services can't (shown as "Couldn't reach Google…" beside Sign out); `revoke` withdraws the grant (delete profile).
+    `SignInTest` runs the view model against a made-up Google
+    (`SubtubeApp.httpBuilder` and `playAuthorization` are its way in).
 
 ## Build, test, run
 
@@ -785,7 +799,8 @@ each signing key (debug: `keytool -list -v -keystore ~/.android/debug.keystore
 - A screen under 388dp wide has thumbnails under 200dp high, so the playing
   card's box grows to 200dp while it holds the player.
 - Sign-out no longer revokes, so that the next silent token is for the
-  account picked in Google's chooser has not been checked on a device.
+  account picked in Google's chooser has not been checked on a device; if it
+  were another's, it would go unused and the feed would ask for a sign-in.
 - Never edit `../shared`; change the spec there first, then this client.
 - `local.properties` is machine-specific and ignored; without it, set
   `ANDROID_HOME` to the SDK.
