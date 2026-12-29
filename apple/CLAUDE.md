@@ -640,8 +640,10 @@ the pbxproj.
 ## Shared behaviour
 
 `../shared/` is the spec. `SubtubeCoreTests/SharedFixtureTests.swift` loads
-every fixture from it by path (`#filePath` → repo root) and must pass. Never
-change shared behaviour here alone; change `shared/` first.
+every fixture from the test bundle and must pass. The build copies `fixtures`,
+`pages` and `patterns` there through links beside the tests, because Xcode
+Cloud runs the tests on a machine without the repo. Never change shared
+behaviour here alone; change `shared/` first.
 
 ## Brand
 

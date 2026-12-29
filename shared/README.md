@@ -151,8 +151,9 @@ new version must keep reading the old.
 - **Web** (Bun tests): import by relative path, e.g.
   `import fixture from "../shared/fixtures/filters.json"`; read
   `meta-regex.txt` with `readFileSync(new URL("../shared/patterns/meta-regex.txt", import.meta.url), "utf8")`.
-- **Apple** (`SubtubeCore` package tests): resolve from the test file,
-  `URL(fileURLWithPath: #filePath)` → up to the repo root → `shared/…`.
+- **Apple** (`SubtubeCore` package tests): `Bundle.module.resourceURL`, then
+  `fixtures/filters.json`; the build copies `fixtures`, `pages` and `patterns`
+  into the test bundle through links beside the tests.
 - **Android** (`:core` tests): in `core/build.gradle.kts`,
   `tasks.test { systemProperty("subtube.shared", rootProject.file("../shared").absolutePath) }`,
   then `File(System.getProperty("subtube.shared"), "fixtures/filters.json")`.
