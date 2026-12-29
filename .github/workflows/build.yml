@@ -138,20 +138,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - run: ./gradlew :core:test :app:assembleDebug :app:lintDebug
 
-  apple:
-    needs: changes
-    if: needs.changes.outputs.apple == 'true'
-    runs-on: macos-26
-    defaults:
-      run:
-        working-directory: apple/SubtubeCore
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - run: swift test
-
-  # wait for xcode cloud's `tests` workflow on this commit and take its result
+  # the apple tests run in xcode cloud, because github's macs are often all taken: wait for
+  # its `tests` workflow on this commit and take its result
   xcode-cloud:
     needs: changes
     if: needs.changes.outputs.apple == 'true'
