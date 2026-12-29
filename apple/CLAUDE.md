@@ -640,8 +640,10 @@ the pbxproj.
 ## Shared behaviour
 
 `../shared/` is the spec. `SubtubeCoreTests/SharedFixtureTests.swift` loads
-every fixture from it by path (`#filePath` → repo root) and must pass. Never
-change shared behaviour here alone; change `shared/` first.
+every fixture from the test bundle and must pass. The build copies `fixtures`,
+`pages` and `patterns` there through links beside the tests, because Xcode
+Cloud runs the tests on a machine without the repo. Never change shared
+behaviour here alone; change `shared/` first.
 
 ## Brand
 
@@ -744,8 +746,8 @@ macOS and iOS are cut separately; each has its own version line in
 `Config/Versions.xcconfig`.
 
 1. Run the `ios-cut` or `macos-cut` GitHub workflow with a patch, minor or
-   major bump. It waits for the Apple and shared jobs of `build.yml`
-   (`swift test` on a Mac runner), rewrites that platform's line, commits `ios v<version>` /
+   major bump. It waits for the `xcode-cloud` and shared jobs of `build.yml`,
+   rewrites that platform's line, commits `ios v<version>` /
    `macos v<version>` to main and pushes the tag `ios-v<version>` /
    `macos-v<version>`.
 2. Xcode Cloud has one workflow per platform, started by tags beginning
@@ -753,6 +755,16 @@ macOS and iOS are cut separately; each has its own version line in
    macOS and scheme `SubTube` (Release), and supplies the build number.
 3. The archive goes to TestFlight; App Store submission is done from App
    Store Connect.
+
+The tests run in Xcode Cloud too, in a workflow named `tests`: a Test action
+with scheme `SubTube` and platform macOS, and a Build action for iOS, because
+nothing else builds the iOS app before a release. `build.yml`'s `xcode-cloud`
+job finds both results by the names of the workflow and its actions, on the
+exact commit, and fails if either never ran. It starts on every pull request
+change and every change to main, with no file filter, because a release looks
+up the result of main's tip whatever that commit touched; a Manual Start
+condition lets it be started by hand too. Auto-cancel is off for main, so
+that each of its commits gets a result.
 
 ## Gotchas
 

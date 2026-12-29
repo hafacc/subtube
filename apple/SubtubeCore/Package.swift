@@ -9,6 +9,11 @@ let package = Package(
   ],
   targets: [
     .target(name: "SubtubeCore"),
-    .testTarget(name: "SubtubeCoreTests", dependencies: ["SubtubeCore"]),
+    .testTarget(
+      name: "SubtubeCoreTests",
+      dependencies: ["SubtubeCore"],
+      // links into the repo's shared/, whose files the build copies into the test bundle
+      resources: [.copy("fixtures"), .copy("pages"), .copy("patterns")]
+    ),
   ]
 )
