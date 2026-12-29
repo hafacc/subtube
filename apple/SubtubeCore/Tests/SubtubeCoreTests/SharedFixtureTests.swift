@@ -5,13 +5,8 @@ import Testing
 
 /* The repo's shared/ folder: the behaviour every client must agree on. */
 
-private let sharedURL = URL(fileURLWithPath: #filePath)
-  .deletingLastPathComponent()  // SubtubeCoreTests
-  .deletingLastPathComponent()  // Tests
-  .deletingLastPathComponent()  // SubtubeCore
-  .deletingLastPathComponent()  // apple
-  .deletingLastPathComponent()  // repo root
-  .appendingPathComponent("shared")
+/// The shared files' copy in the test bundle.
+private let sharedURL = Bundle.module.resourceURL!
 
 private func load(_ path: String) throws -> JSONValue {
   let data = try Data(contentsOf: sharedURL.appendingPathComponent(path))
