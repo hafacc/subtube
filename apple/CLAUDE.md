@@ -641,8 +641,7 @@ the pbxproj.
 
 `../shared/` is the spec. `SubtubeCoreTests/SharedFixtureTests.swift` loads
 every fixture from the test bundle and must pass. The build copies `fixtures`,
-`pages` and `patterns` there through links beside the tests, because Xcode
-Cloud runs the tests on a machine without the repo. Never change shared
+`pages` and `patterns` there through links beside the tests. Never change shared
 behaviour here alone; change `shared/` first.
 
 ## Brand
@@ -746,7 +745,7 @@ macOS and iOS are cut separately; each has its own version line in
 `Config/Versions.xcconfig`.
 
 1. Run the `ios-cut` or `macos-cut` GitHub workflow with a patch, minor or
-   major bump. It waits for the `xcode-cloud` and shared jobs of `build.yml`,
+   major bump. It waits for the `apple` and shared jobs of `build.yml`,
    rewrites that platform's line, commits `ios v<version>` /
    `macos v<version>` to main and pushes the tag `ios-v<version>` /
    `macos-v<version>`.
@@ -756,15 +755,16 @@ macOS and iOS are cut separately; each has its own version line in
 3. The archive goes to TestFlight; App Store submission is done from App
    Store Connect.
 
-The tests run in Xcode Cloud too, in a workflow named `tests`: a Test action
-with scheme `SubTube` and platform macOS, and a Build action for iOS, because
-nothing else builds the iOS app before a release. `build.yml`'s `xcode-cloud`
-job finds both results by the names of the workflow and its actions, on the
-exact commit, and fails if either never ran. It starts on every pull request
-change and every change to main, with no file filter, because a release looks
-up the result of main's tip whatever that commit touched; a Manual Start
-condition lets it be started by hand too. Auto-cancel is off for main, so
-that each of its commits gets a result.
+Xcode Cloud only builds releases. The tests run on GitHub's Macs, in
+`build.yml`'s `apple` job: the scheme's macOS tests, then an iOS build for a
+generic device, because nothing else builds the iOS app before a release. Both
+are unsigned. It picks its Xcode with `DEVELOPER_DIR`; the runner image needs
+that Xcode's iOS platform installed too. A push to main that touches nothing
+under `apple/`, `shared/` or `.github/workflows/` skips the job.
+
+GitHub cancels a job that got no Mac in about 15 minutes; "Re-run failed jobs"
+on the run asks for one again. A cut keeps the commit it pinned, so if main has
+moved since, its push is refused and the cut has to be started again.
 
 ## Gotchas
 

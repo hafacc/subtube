@@ -55,7 +55,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read # build.yml asks for it; unused here
-      checks: read # see xcode cloud's test result
 
   cut:
     needs: [pin, gate]
@@ -150,11 +149,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           tag: ${{ steps.bump.outputs.tag }}
         # Xcode Cloud puts a check on a tag's commit when it starts on it; a tag it never saw gets none
-        # but that of its `tests` workflow, which main's push starts on the same commit
         run: |
           for _ in $(seq 20); do
             started=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag/check-runs" \
-              --jq '[.check_runs[] | select(.app.name == "Xcode Cloud" and (.name | ascii_downcase | contains("| tests |") | not))] | length')
+              --jq '[.check_runs[] | select(.app.name == "Xcode Cloud")] | length')
             if [ "$started" -gt 0 ]; then
               exit 0
             fi

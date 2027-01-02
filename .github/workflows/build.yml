@@ -22,10 +22,12 @@ on:
 jobs:
   # which of the jobs below run: on a pull request those whose folder it touches
   # (all of them when it touches shared/ or the workflows), the caller's `only`
-  # when called, android on the schedule, and otherwise all
+  # when called, android on the schedule, and otherwise all; but on main, apple only
+  # when the push touches it, shared/ or the workflows, because macs are scarce
   changes:
     runs-on: ubuntu-latest
     permissions:
+      contents: read # list the push's files
       pull-requests: read # list the pull request's files
     outputs:
       web: ${{ steps.pick.outputs.web }}
@@ -53,10 +55,20 @@ jobs:
               - apple/**
       - id: pick
         env:
+          GH_TOKEN: ${{ github.token }}
           event: ${{ github.event_name }}
+          before: ${{ github.event.before }}
           touched: ${{ steps.touched.outputs.changes }}
           only: ${{ inputs.only }}
         run: |
+          # false only when github lists every file between the two commits and none matters to
+          # apple; it lists 300 at most
+          apple_pushed() {
+            pushed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$before...$GITHUB_SHA") && jq '
+              .status != "ahead" or (.files | length) >= 300 or any(.files[] | .filename, .previous_filename // "";
+                test("^(apple|shared|[.]github/workflows)/"))' <<< "$pushed" || echo true
+          }
+
           for job in web extension shared android apple; do
             if [ "$event" = pull_request ]; then
               run=$(jq --arg job "$job" 'any(. == $job or . == "all")' <<< "$touched")
@@ -64,6 +76,8 @@ jobs:
               case " $only " in *" $job "*) run=true ;; *) run=false ;; esac
             elif [ "$event" = schedule ]; then
               [ "$job" = android ] && run=true || run=false
+            elif [ "$event" = push ] && [ "$job" = apple ]; then
+              run=$(apple_pushed)
             else
               run=true
             fi
@@ -138,57 +152,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - run: ./gradlew :core:test :app:assembleDebug :app:lintDebug
 
-  # the apple tests run in xcode cloud, because github's macs are often all taken: wait for
-  # its `tests` workflow on this commit and take its result
-  xcode-cloud:
+  # both halves in one job, so that only one mac is needed; nothing else builds the ios app
+  # before a release
+  apple:
     needs: changes
     if: needs.changes.outputs.apple == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 33 # past the script's own limit, so that its message shows
-    permissions:
-      checks: read # see xcode cloud's result
+    runs-on: xcode-27
+    timeout-minutes: 30 # waiting for a mac doesn't count
+    env:
+      # not the image's default, 27.1, nor its newest, 27.3, which has no ios 27.3 platform there
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    defaults:
+      run:
+        working-directory: apple
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          # a pull request's own last commit; github.sha there is github's merge of it into main
-          commit: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
-          workflow: tests
-          actions: '["Test - macOS", "Build - iOS"]' # all must have run; any other must pass too
-          appear_seconds: 300
-          finish_seconds: 1800
-          poll_seconds: 15
-        run: |
-          while true; do
-            # a failed call decides nothing; the next one may work
-            state=unknown
-            if checks=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100" \
-              --jq '.check_runs[]'); then
-              # xcode cloud names a check "<product> | <workflow> | <action> - <platform>"; a rebuild
-              # can leave the earlier check in place, so only the newest of each name counts
-              state=$(jq -rs --arg workflow "$workflow" --argjson actions "$actions" '
-                map(select(.app.name == "Xcode Cloud") | .path = (.name | ascii_downcase | split(" | "))
-                  | select(.path[-2] == ($workflow | ascii_downcase)))
-                | group_by(.path) | map(max_by(.id))
-                | map(.path[-1]) as $found
-                | ($actions | map(select(ascii_downcase | IN($found[]) | not))) as $missing
-                | if any(.status == "completed" and .conclusion != "success") then "failed"
-                  elif $missing != [] then "missing \($missing | join(", "))"
-                  elif all(.status == "completed") then "passed"
-                  else "running" end' <<< "$checks") || state=unknown
-            fi
-            echo "${SECONDS}s: $state"
-
-            if [ "$state" = passed ]; then
-              exit 0
-            elif [ "$state" = failed ]; then
-              echo "::error::Xcode Cloud's $workflow workflow did not pass on $commit. Its check on the commit links to the build."
-              exit 1
-            elif [[ "$state" = missing* ]] && [ "$SECONDS" -ge "$appear_seconds" ]; then
-              echo "::error::Xcode Cloud never ran ${state#missing } on $commit. Start its $workflow workflow for that commit in App Store Connect, then re-run this job."
-              exit 1
-            elif [ "$SECONDS" -ge "$finish_seconds" ]; then
-              echo "::error::No result from Xcode Cloud's $workflow workflow on $commit in $((finish_seconds / 60)) minutes. Once it has finished, re-run this job."
-              exit 1
-            fi
-            sleep "$poll_seconds"
-          done
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: test on macos
+        run: xcodebuild test -project SubTube.xcodeproj -scheme SubTube -destination platform=macOS CODE_SIGNING_ALLOWED=NO
+      - name: build for ios
+        if: ${{ !cancelled() }} # also when the tests failed
+        run: xcodebuild build -project SubTube.xcodeproj -scheme SubTube -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
